@@ -126,7 +126,7 @@ Read `docs/ARCHITECTURE.md` (compose patterns) and `docs/INFRASTRUCTURE.md` (UID
 - **Health checks**: Mandatory on every service (required for `--wait` deploys).
 - **Init containers**: Required when a service uses `user: "UID:GID"` with writable volumes. Use the busybox init pattern from ARCHITECTURE.md. Must only chown `./data` (runtime) paths — **never** chown `./config` (git-tracked) directories.
 - **Config volumes**: `./config` directories must always be mounted `:ro`. No container may write to git-tracked config at runtime. If runtime writes are needed, copy to `./data` in an init container.
-- **Networks**: Each app gets its own `<app>-frontend` network. Must be added to `services/traefik/compose.yaml`. Every network a compose file defines sets `enable_ipv6: false`: IPv4 `ClientIP` and allowlist rules do not match IPv6 clients (`tests/traefik/networks.bats`).
+- **Networks**: Each app gets its own `<app>-frontend` network. Must be added to `services/traefik/compose.yaml`. Every network a compose file defines sets `enable_ipv6: false`: IPv4 `ClientIP` and allowlist rules do not match IPv6 clients (`tests/traefik/networks.bats`). A pinned IPAM subnet must not overlap any other compose network or one claimed in an open PR; the same test fails on overlaps (see [Fixed Subnets](../docs/ARCHITECTURE.md#fixed-subnets)).
 - **Changing an existing network**: A PR that changes `enable_ipv6`, IPAM/subnet, `internal` or the driver of a network that already exists must state in its description that the owner pauses scheduled DCCD before merging, and link [Recreating Networks After a Configuration Change](../docs/ARCHITECTURE.md#recreating-networks-after-a-configuration-change). New networks need no such step. See [Changing an Existing Docker Network](../docs/CONTRIBUTING.md#changing-an-existing-docker-network).
 - **Router entrypoints and Gatus monitors**: Every Traefik router sets `entrypoints` (without it, a router also attaches to the unauthenticated `monitoring` entrypoint). An `<app>-monitor` router matches only ``Host(...) && Path(`<gatus.url path>`) && Method(`GET`)``; prefer a dedicated health endpoint over `/`. Enforced by `tests/monitoring/routers.bats`. See [Gatus Internal Monitoring Entrypoint](../docs/ARCHITECTURE.md#gatus-internal-monitoring-entrypoint).
 - **Volumes**: Mount `:ro` wherever the container only reads.
@@ -153,7 +153,9 @@ Read `docs/ARCHITECTURE.md` (compose patterns) and `docs/INFRASTRUCTURE.md` (UID
   from `scripts/image-exposure.sh`, reachability, CISA KEV/EPSS with date) and
   Risk; see
   [Exception Risk Statements](../docs/ARCHITECTURE.md#exception-risk-statements).
-  Agents only propose exceptions and never fill in the approval fields.
+  Agents never approve exceptions on their own: they fill in the approval
+  fields only from the owner's explicit chat decision, quoted verbatim with
+  its date.
 - Keep remediation upstream, not in downstream patched dependency locks or
   forks. A blocked implementation remains a candidate; do not provide a
   deploy-now handoff before its adoption gate is cleared.
@@ -198,7 +200,7 @@ Use the skill at `.github/skills/new-docker-app/SKILL.md` as a checklist. Key st
 4. Add the app's frontend network to `services/traefik/compose.yaml`
 5. Add DNS records to `services/adguard/config/unbound/a-records.conf`
 6. Update `README.md` (apps table + dataset list)
-7. Update `docs/INFRASTRUCTURE.md` (UID/GID table), `docs/ARCHITECTURE.md` (init container table), and `docs/BACKUP.md` (Covered Databases table or Persistent State Inventory)
+7. Update `docs/INFRASTRUCTURE.md` (UID/GID table), `docs/ARCHITECTURE.md` (init container table), and `docs/BACKUP.md` (Covered Databases table or Persistent State Inventory). App-specific sections (access model, storage, restore runbook) go in `services/<app>/README.md`, not the central docs, and prose must not list or count services.
 8. Create `services/<app>/README.md` with per-service documentation, including a Database Backup section for any embedded database, then run `bash scripts/generate-docs-symlinks.sh` and add the entry to the `Services:` section in `mkdocs.yml`
 9. Validate: `docker compose -f services/<app>/compose.yaml config --quiet`
 10. If the app will run on a non-TrueNAS server, add it to the appropriate server in `servers.yaml`
@@ -263,7 +265,7 @@ Full procedure and rationale: `.github/skills/new-docker-app/SKILL.md` (Step 3) 
 - **Every stateful database needs an application-consistent backup sidecar** (`tiredofit/db-backup` v4, or the maintained `nfrastack/db-backup` 4.9.2 compatibility release) unless a reviewed exception documents why ZFS snapshots alone are sufficient — written down in the service README and `docs/BACKUP.md`, never left implicit.
 - Backup sidecars must produce **encrypted** (`DEFAULT_ENCRYPT=TRUE` / GPG), ZSTD-compressed, SHA1-checksummed dumps written to `./backups/db-backup` — never `./data` or `./config` — with 48-hour (`DEFAULT_CLEANUP_TIME=2880`) retention.
 - Name the sidecar container `<app>-db-backup`. `dccd.sh -B` (default via `dccd-all`) discovers backups by this `*-db-backup` naming convention and fails the deploy if one exits non-zero or is stale.
-- Document restore steps in `docs/BACKUP.md` and link to them from the service's README.
+- Document app-specific restore steps in the service README and link to the engine-generic steps in `docs/BACKUP.md`.
 - Exercise a representative synthetic backup/restore test (seed data → back up → decrypt/decompress → restore into a scratch instance) before merging a new sidecar — the weekly CI job only proves the generic workflow, not this app's schema.
 - End the delivered response with an honest status report, not a claim of production deployment: state the backup behavior actually implemented (cadence, compression/checksum/encryption, retention, output path), the synthetic restore evidence actually obtained (or that it has not yet been run), the exact post-merge operator deployment/run steps required (`dccd-app <app>` then `dccd-all`), and a link to the documented restore path. Only say the sidecar "deployed" or "ran successfully" when real host evidence exists for that run; otherwise describe it as implemented and synthetically validated, pending the operator's post-merge deployment.
 

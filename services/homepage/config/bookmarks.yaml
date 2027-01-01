@@ -23,9 +23,6 @@
     - Renovate Jobs:
         - icon: renovate.svg
           href: https://developer.mend.io/github/DevSecNinja/truenas-apps
-    - Grafana Cloud Dashboard:
-        - icon: sh-grafana
-          href: https://grafana.com/
 
 - Tools:
     - Speedtest:

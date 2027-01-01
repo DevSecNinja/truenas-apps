@@ -10,11 +10,6 @@
       "account_id": 3140,
       "admin_group_member": false
     },
-    "alloy": {
-      "account_name": "svc-app-alloy",
-      "account_id": 3125,
-      "admin_group_member": false
-    },
     "bitwarden": {
       "account_name": "svc-app-bitwarden",
       "account_id": 3126,
@@ -65,11 +60,6 @@
       "account_id": 3122,
       "admin_group_member": false
     },
-    "open-archiver": {
-      "account_name": "svc-app-open-archiver",
-      "account_id": 3132,
-      "admin_group_member": false
-    },
     "openclaw": {
       "account_name": "svc-app-openclaw",
       "account_id": 3127,
@@ -103,6 +93,21 @@
     "unifi": {
       "account_name": "svc-app-unifi",
       "account_id": 3108,
+      "admin_group_member": false
+    },
+    "vector": {
+      "account_name": "svc-app-vector",
+      "account_id": 3146,
+      "admin_group_member": false
+    },
+    "vmagent": {
+      "account_name": "svc-app-vmagent",
+      "account_id": 3149,
+      "admin_group_member": false
+    },
+    "victoria": {
+      "account_name": "svc-app-victoria",
+      "account_id": 3142,
       "admin_group_member": false
     },
     "wallos": {

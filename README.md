@@ -24,7 +24,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 - 🚀 **GitOps without Kubernetes** — Git-driven, automated deployments without the operational overhead of running a Kubernetes cluster — compose definitions stay in git, not buried in the TrueNAS UI.
 - 🔐 **Secrets & automated updates** — SOPS + Age encrypts secrets at rest; Renovate automatically opens PRs for new image digests, keeping maintenance low.
 - 💾 **TrueNAS-native storage** — Containers bind-mount ZFS datasets directly — no NFS in the data path, avoiding latency and corruption risks for stateful apps like databases. Each app gets its own dataset for independent snapshots and rollback.
-- 🛡️ **3-2-1 backups** — ZFS snapshots, cross-pool replication, and encrypted off-site sync to Azure Blob Storage. See [docs/BACKUP.md](docs/BACKUP.md) for the full strategy.
+- 🛡️ **3-2-1 backups** — ZFS snapshots, cross-pool replication, and encrypted off-site sync to Azure Blob Storage. See [docs/BACKUP.md](docs/BACKUP.md) for the full strategy and [docs/STORAGE.md](docs/STORAGE.md) for keeping pool space under control.
 - 🖥️ **Managed platform** — TrueNAS maintains the host OS and provides built-in container views, removing the need to manage the underlying system or add extra monitoring tooling.
 - 🔧 **Flexibility** — Standard Docker Compose means the setup works with tools like Portainer or Dockge without significant rework.
 
@@ -36,7 +36,6 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | [AdGuard Home](https://adguard.com/en/adguard-home/overview.html)                             | DNS filtering and ad blocking with Unbound resolver                                                                   |
 | [AirTrail](services/airtrail/README.md)                                                       | Self-hosted flight log with a read-only TREK integration; **image gate cleared by an owner-accepted exception**       |
-| [Alloy](https://grafana.com/oss/alloy/)                                                       | Telemetry collector — host metrics, container metrics, logs                                                           |
 | [Bitwarden Lite](https://bitwarden.com/help/install-and-deploy-lite/)                         | Self-hosted password manager (SQLite-backed, single container)                                                        |
 | [changedetection.io](https://changedetection.io/)                                             | Website change monitoring with browser fetching and notifications                                                     |
 | [Cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) | Cloudflare Tunnel agent for exposing services via edge network                                                        |
@@ -51,12 +50,12 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Home Assistant](https://www.home-assistant.io/)                                              | Open source home automation platform                                                                                  |
 | [Homepage](https://gethomepage.dev/)                                                          | Customizable dashboard for home lab services                                                                          |
 | [Immich](https://immich.app/)                                                                 | Self-hosted photo and video management                                                                                |
+| [jwt-gate](services/jwt-gate/README.md)                                                       | Pocket ID access-token gate (ForwardAuth) for machine clients such as MCP                                             |
 | [Karakeep](https://karakeep.app/)                                                             | Bookmark manager for links, notes, images, and full-text search                                                       |
 | [Matter Server](https://github.com/home-assistant-libs/python-matter-server)                  | Matter/Thread smart home device bridge                                                                                |
 | [Memos](https://usememos.com/)                                                                | Private note-taking and knowledge service                                                                             |
 | [MeTube](https://github.com/alexta69/metube)                                                  | YouTube downloader via yt-dlp with a web UI                                                                           |
 | [Mosquitto](https://mosquitto.org/)                                                           | MQTT broker for IoT device communication                                                                              |
-| [Open Archiver](https://hub.docker.com/r/logiclabshq/open-archiver)                           | Encrypted email archive with search/OCR — **blocked candidate; adoption approval and reviewed activation required**   |
 | [OpenClaw](https://github.com/openclaw/openclaw)                                              | Self-hosted personal AI assistant and gateway                                                                         |
 | [Outline](https://www.getoutline.com/)                                                        | Knowledge base and wiki with Azure AD authentication                                                                  |
 | [Plex](https://www.plex.tv/)                                                                  | Media server with hardware transcoding                                                                                |
@@ -68,34 +67,18 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [TREK exporter](services/trek-export/README.md)                                               | Read-only export of every TREK trip to JSON, Markdown, GPX and ICS; **implemented, first deployment pending**         |
 | [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                          |
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
+| [Vector](services/vector/README.md)                                                           | Log collector shipping svlnas Docker container logs to the local VictoriaLogs                                         |
+| [Victoria](services/victoria/README.md)                                                       | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs                                                    |
+| [vmagent](services/vmagent/README.md)                                                         | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics                     |
 | [Wallos](services/wallos/README.md)                                                           | Subscription and expense tracker with native Pocket ID OIDC; **candidate, image exceptions pending owner approval**   |
-| [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18, one schema per export source; **foundation only, first deployment pending** |
+| [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18; **TripIt, Untappd and certifications loaders; first deployment is pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
 
 ---
 
-Open Archiver is listed as a candidate, not a running service. Do not provision
-its listed dataset or create its Custom App until the
-[activation prerequisites](services/open-archiver/README.md#first-run-setup)
-are complete, including image/runtime clearance, the approved image pin,
-and the administrator-only Entra app-role assignment. Follow the existing
-app-first sequence: `dccd-app open-archiver`, preparation, then Custom App
-creation. Let the Custom App create its network before applying the reviewed,
-tracked Traefik network entries and running the final `dccd-all`. Coordinate
-scheduled redeploys to prevent Traefik from referencing a missing network.
-
 AirTrail runs on svlnas. Its image gate is cleared by owner-approved
 exceptions; see its
 [adoption status](services/airtrail/README.md#adoption-status-2026-12-16).
-
-Wallos is a candidate for svlnas. Its image exceptions are proposed and await
-owner approval; see its
-[adoption status](services/wallos/README.md#adoption-status-2026-12-20).
-
-The enrollment guard applies only to TrueNAS-mode dccd. Raw Compose and
-generic/unscoped deployment outside TrueNAS mode can start this stack before
-its Custom App exists; do not use those paths before the activation
-prerequisites are complete.
 
 [Pocket ID](services/pocket-id/README.md), introduced by
 [PR #949](https://github.com/DevSecNinja/truenas-apps/pull/949), is the
@@ -167,7 +150,6 @@ vm-pool/apps          # root — holds the git repo
 vm-pool/apps/services      # parent for all app datasets
 vm-pool/apps/services/adguard
 vm-pool/apps/services/airtrail      # not provisioned yet (pending PR #1397)
-vm-pool/apps/services/alloy
 vm-pool/apps/services/bitwarden
 vm-pool/apps/services/changedetection
 vm-pool/apps/services/dawarich
@@ -185,7 +167,6 @@ vm-pool/apps/services/matter-server
 vm-pool/apps/services/memos
 vm-pool/apps/services/metube
 vm-pool/apps/services/mosquitto
-vm-pool/apps/services/open-archiver
 vm-pool/apps/services/openclaw
 vm-pool/apps/services/outline
 vm-pool/apps/services/plex
@@ -197,7 +178,10 @@ vm-pool/apps/services/trek
 vm-pool/apps/services/trek-export
 vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi
-vm-pool/apps/services/wallos        # not provisioned yet (pending PR #1566)
+vm-pool/apps/services/vector        # not provisioned yet (truenas-prep-app.sh after merge)
+vm-pool/apps/services/victoria      # not provisioned yet (truenas-prep-app.sh after merge)
+vm-pool/apps/services/vmagent       # not provisioned yet (truenas-prep-app.sh after merge)
+vm-pool/apps/services/wallos        # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
 # ... one dataset per app
@@ -277,6 +261,7 @@ The [dccd.sh](scripts/dccd.sh) script (based on [loganmarchione/dccd](https://gi
 3. Pulls changes if they differ
 4. Decrypts SOPS secrets with Age
 5. Redeploys each TrueNAS app via `docker compose`
+6. Removes images it built locally (`build:`) that no container uses any more, and prunes build cache unused for 7 days (see [Local Build Cleanup](docs/INFRASTRUCTURE.md#local-build-cleanup))
 
 Run it as a TrueNAS cron job:
 
@@ -284,42 +269,14 @@ Run it as a TrueNAS cron job:
 bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -f -k /mnt/vm-pool/apps/age.key
 ```
 
-### Checking the Applied Commit
-
-Every run that gets past the deployment lock and the maintenance marker check writes one run record on exit. It goes to the journal (tag `dccd`, shipped to Grafana Cloud by Alloy) and to `<repo>/.dccd/runs.log` (gitignored, rotated to `runs.log.1` at 1000 lines):
-
-```text
-dccd_run result=ok ts=2026-12-19T20:15:03Z host=svlnas action=deploy scope=truenas old_sha=<40-hex> new_sha=<40-hex> recreated=adguard,traefik failed=none exit=0 duration=84s
-```
-
-- `result`: `ok`, `failed` (non-zero exit or any app error, including a failed backup check) or `skipped` (nothing to deploy)
-- `action`: `deploy`, `decrypt` (`-D`) or `remove` (`-R`); `scope`: `truenas`, `server:<name>`, `app:<name>` or `all`
-- `old_sha`: commit before the pull; `new_sha`: full commit checked out at exit (the applied commit)
-- `recreated` / `failed`: containers Compose recreated or restarted, and apps that failed, or `none`
-
-Fields hold only fixed tokens (SHAs, host, app and container names, counts), never secrets, environment values or commit subjects.
-
-To confirm a merge was applied, compare the full merge commit SHA with `new_sha`:
-
-- **Dozzle (svlnas only)**: open container `dozzle-dccd-runs` and search for the SHA, or use the Dozzle MCP to search `dozzle-dccd-runs` for `new_sha=<sha>`. See [DCCD Run Records](services/dozzle/README.md#dccd-run-records).
-- **On the host**:
-
-  ```sh
-  tail -n 5 /mnt/vm-pool/apps/.dccd/runs.log   # svlnas
-  tail -n 5 /opt/apps/.dccd/runs.log           # svlazext
-  sudo journalctl -t dccd --since -2h --no-pager | grep -F 'dccd_run ' | grep -v -e '@cee' -e runenv
-  ```
-
-`result=skipped` with `new_sha=<merge sha>` still proves the host is at that commit; nothing needed recreating. `recreated=` lists what the run actually restarted.
-
 ### Multi-Server Deployment
 
 Beyond TrueNAS, apps can be deployed to additional servers. Server-app mappings are defined in `servers.yaml`:
 
-| Server   | Platform        | Apps                                                                                      | Purpose                                                         |
-| -------- | --------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| svlnas   | TrueNAS         | TrueNAS Custom Apps (automatic discovery)                                                 | Primary home lab (TrueNAS mode)                                 |
-| svlazext | Azure VM Debian | AdGuard, Alloy, Traefik, Traefik Forward Auth (Cloudflared paused — no tunneled services) | DNS filtering + Unbound, edge routing, and telemetry collection |
+| Server   | Platform        | Apps                                                                               | Purpose                                  |
+| -------- | --------------- | ---------------------------------------------------------------------------------- | ---------------------------------------- |
+| svlnas   | TrueNAS         | TrueNAS Custom Apps (automatic discovery)                                          | Primary home lab (TrueNAS mode)          |
+| svlazext | Azure VM Debian | AdGuard, Traefik, Traefik Forward Auth (Cloudflared paused — no tunneled services) | DNS filtering + Unbound and edge routing |
 
 Each server runs its own `dccd.sh` cron job with the `-S <server>` flag:
 

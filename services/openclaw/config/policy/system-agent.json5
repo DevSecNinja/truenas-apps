@@ -1,0 +1,3 @@
+// agents.defaults.systemAgent: traffic that matches no binding goes to main,
+// which holds no integration tools.
+{ agentId: "main" }

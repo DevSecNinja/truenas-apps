@@ -867,7 +867,9 @@ section_adguard_api() {
     fi
     jq -r '[.data[]? | select(.status == "SERVFAIL") | .question.name] | group_by(.) | map([length, .[0]]) | sort_by(-.[0]) | .[:5][] | "SERVFAIL x\(.[0]) \(.[1])"' \
         <<<"${json}" 2>/dev/null | while IFS= read -r line; do detail "${line}"; done
-    json="$(dk 30 exec adguard wget -qO- 'http://127.0.0.1:80/control/querylog?limit=10&response_status=blocked' 2>/dev/null)"
+    # AdGuard Home v1 deprecates response_status=blocked; these two reasons are
+    # what it matched, and both v0.107 and v1 accept the reason filter.
+    json="$(dk 30 exec adguard wget -qO- 'http://127.0.0.1:80/control/querylog?limit=10&reason=FilteredBlackList&reason=FilteredBlockedService' 2>/dev/null)"
     jq -r '[.data[]? | .question.name] | unique | join(" ")' <<<"${json}" 2>/dev/null |
         while IFS= read -r line; do [ -z "${line}" ] || detail "recently blocked: ${line}"; done
 }

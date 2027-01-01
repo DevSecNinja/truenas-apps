@@ -1,0 +1,25 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactName": "dhi.io/redis:8-debian13",
+  "Results": [
+    {
+      "Target": "usr/bin/redis-check-fixture",
+      "Class": "lang-pkgs",
+      "Type": "gobinary",
+      "ExperimentalModifiedFindings": [
+        {
+          "Type": "vulnerability",
+          "Status": "not_affected",
+          "Statement": "vulnerable_code_not_in_execute_path",
+          "Source": "VEX Repository: dhi (https://github.com/docker-hardened-images/advisories)",
+          "Finding": {
+            "VulnerabilityID": "CVE-0000-0002",
+            "PkgName": "stdlib",
+            "InstalledVersion": "v1.0.0",
+            "Severity": "CRITICAL"
+          }
+        }
+      ]
+    }
+  ]
+}

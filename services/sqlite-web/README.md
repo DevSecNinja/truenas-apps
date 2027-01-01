@@ -12,8 +12,8 @@ Home Assistant uses SQLite as its default recorder database. When you need to in
 
 ## Access
 
-| URL                                | Description                   |
-| ---------------------------------- | ----------------------------- |
+| URL | Description |
+| - | - |
 | `https://sqlite-web.${DOMAINNAME}` | Web UI (Traefik forward-auth) |
 
 ## Architecture

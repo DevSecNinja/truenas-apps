@@ -12,7 +12,7 @@ services:
   # MongoDB starts as root and uses gosu to switch to the mongodb user during
   # startup. cap_drop: ALL would break that privilege transition.
   unifi-db:
-    image: docker.io/library/mongo:8.3.17@sha256:a387ca714af4a646dc05ae2006998315875726f93be45fe83be5f7076b636afa
+    image: docker.io/library/mongo:8.3.18@sha256:34be06c7f5c32c92e765027e9a06b6dd7765906e724a809e3e988155695bf236
     container_name: unifi-db
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -43,6 +43,15 @@ services:
     volumes:
       - ./data/db:/data/db
       - ./config/init-mongo.sh:/docker-entrypoint-initdb.d/init-mongo.sh:ro
+    # --quiet drops the connection accepted, ended and client metadata lines.
+    # mongod always enables WiredTiger checkpoint_progress, which logs several
+    # lines per 60 s checkpoint at Info, so logComponentVerbosity cannot hide
+    # them. This verbose list keeps recovery and compaction progress and omits
+    # checkpoint progress. Warnings and errors are unaffected.
+    command:
+      - "mongod"
+      - "--quiet"
+      - "--wiredTigerEngineConfigString=verbose=[recovery_progress:1,compact_progress:1]"
     healthcheck:
       test:
         - "CMD"
@@ -199,6 +208,17 @@ services:
       - "traefik.http.services.unifi.loadbalancer.server.scheme=https"
       - "traefik.http.services.unifi.loadbalancer.server.port=8443"
       - "traefik.http.services.unifi.loadbalancer.serverstransport=insecure-skip-verify@file"
+      ## TEMPORARY WORKAROUND: the UniFi iOS app checks its session after 2FA
+      ## with the UniFi OS endpoint /api/users/self. The Network Application
+      ## answers 401 there (its equivalent is /api/self), so the app asks for
+      ## 2FA again in a loop. Rewrite only that GET path. Remove this router
+      ## and middleware after moving to UniFi OS Server (services/unifi/README.md).
+      - "traefik.http.routers.unifi-users-self-rtr.rule=Host(`unifi.${DOMAINNAME}`) && Path(`/api/users/self`) && Method(`GET`)"
+      - "traefik.http.routers.unifi-users-self-rtr.entrypoints=https"
+      - "traefik.http.routers.unifi-users-self-rtr.priority=110"
+      - "traefik.http.routers.unifi-users-self-rtr.middlewares=chain-no-auth@file,unifi-users-self-path"
+      - "traefik.http.routers.unifi-users-self-rtr.service=unifi"
+      - "traefik.http.middlewares.unifi-users-self-path.replacepath.path=/api/self"
       ## Guest Portal — no authentication so WiFi guests can access the captive portal
       - "traefik.http.routers.unifi-guest-rtr.rule=Host(`unifi-guest.${DOMAINNAME}`)"
       - "traefik.http.routers.unifi-guest-rtr.entrypoints=https"

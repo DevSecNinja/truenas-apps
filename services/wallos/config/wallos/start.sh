@@ -159,8 +159,8 @@ run_job() {
     ) | sed "s/^/[${name}] /" &
 }
 
-# The image's checkforupdates.php uses PHP's stream wrapper, which ignores
-# the egress proxy, so it can only fail here. Renovate tracks releases.
+# The image's checkforupdates.php asks api.github.com, which the egress
+# allowlist refuses, so it can only fail here. Renovate tracks releases.
 skipped_job() {
     case "$1" in
     */checkforupdates.php*) return 0 ;;

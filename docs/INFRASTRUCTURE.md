@@ -6,20 +6,20 @@ This page covers host-level setup, identity allocation, storage configuration, a
 
 The primary TrueNAS server is a compact, passively-cooled build optimised for low noise and low power consumption.
 
-| Category    | Qty | Component                       | Notes                              |
-| ----------- | --- | ------------------------------- | ---------------------------------- |
-| CPU         | 1   | Intel Core i3-9100              | 4C/4T, 65 W TDP, UHD Graphics 630  |
-| Motherboard | 1   | Fujitsu D3644-B                 | LGA 1151, supports ECC UDIMMs      |
-| Memory      | 2   | Kingston KSM26ED8/32MF (32 GB)  | DDR4-2666 ECC UDIMM — 64 GB total  |
-| Boot SSD    | 1   | Crucial M4 128 GB               | SATA 2.5″ — TrueNAS OS boot drive  |
-| Apps SSD    | 1   | Samsung 970 Evo Plus 2 TB       | NVMe M.2 — apps pool (vm-pool)     |
-| Data HDDs   | 2   | Seagate IronWolf 4 TB           | CMR, 5900 RPM — ZFS mirror pool    |
-| Case        | 1   | Fractal Design Core 1000        | Micro-ATX tower, USB 3.0 front I/O |
-| CPU Cooler  | 1   | Arctic Alpine 12 Passive        | Fanless — zero noise from CPU      |
-| Case Fan    | 1   | Noctua NF-A9 PWM (92 mm)        |                                    |
-| Case Fan    | 1   | Scythe Slip Stream PWM (120 mm) |                                    |
-| PSU         | 1   | Mini-box PicoPSU-160-XT         | DC-DC picoPSU — very low idle draw |
-| Accessory   | 1   | Mini-box PCI Bracket            | Mounts picoPSU connector to case   |
+| Category | Qty | Component | Notes |
+| - | - | - | - |
+| CPU | 1 | Intel Core i3-9100 | 4C/4T, 65 W TDP, UHD Graphics 630 |
+| Motherboard | 1 | Fujitsu D3644-B | LGA 1151, supports ECC UDIMMs |
+| Memory | 2 | Kingston KSM26ED8/32MF (32 GB) | DDR4-2666 ECC UDIMM — 64 GB total |
+| Boot SSD | 1 | Crucial M4 128 GB | SATA 2.5″ — TrueNAS OS boot drive |
+| Apps SSD | 1 | Samsung 970 Evo Plus 2 TB | NVMe M.2 — apps pool (vm-pool) |
+| Data HDDs | 2 | Seagate IronWolf 4 TB | CMR, 5900 RPM — ZFS mirror pool |
+| Case | 1 | Fractal Design Core 1000 | Micro-ATX tower, USB 3.0 front I/O |
+| CPU Cooler | 1 | Arctic Alpine 12 Passive | Fanless — zero noise from CPU |
+| Case Fan | 1 | Noctua NF-A9 PWM (92 mm) | |
+| Case Fan | 1 | Scythe Slip Stream PWM (120 mm) | |
+| PSU | 1 | Mini-box PicoPSU-160-XT | DC-DC picoPSU — very low idle draw |
+| Accessory | 1 | Mini-box PCI Bracket | Mounts picoPSU connector to case |
 
 ## DNS Configuration and Record Maintenance
 
@@ -30,11 +30,11 @@ verified live host values.
 
 ### Current Resolver Settings
 
-| Configuration surface          | Chosen setting                                                                                                                          |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Client VLAN DHCP               | Advertise the NAS-local AdGuard address for everyday clients; no unavailable remote or public resolver mixed into this private DNS list |
-| TrueNAS host DNS               | UniFi gateway, with the unavailable remote resolver removed                                                                             |
-| UniFi gateway upstream/WAN DNS | Public resolver (currently Cloudflare), not NAS-local AdGuard                                                                           |
+| Configuration surface | Chosen setting |
+| - | - |
+| Client VLAN DHCP | Advertise the NAS-local AdGuard address for everyday clients; no unavailable remote or public resolver mixed into this private DNS list |
+| TrueNAS host DNS | UniFi gateway, with the unavailable remote resolver removed |
+| UniFi gateway upstream/WAN DNS | Public resolver (currently Cloudflare), not NAS-local AdGuard |
 
 Set host DNS through the persistent **TrueNAS network configuration UI**, never
 by editing the generated `/etc/resolv.conf`. Remove the unavailable remote
@@ -54,13 +54,13 @@ The operator has added this small record set to the gateway. Maintain the exact
 hostname each consumer uses, not just a friendly alias, through UniFi's persistent
 **DNS Records** UI. Never edit generated dnsmasq files.
 
-| Hostname role                   | Destination                                                           | Known consumer                                                                                                   |
-| ------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Gatus status hostname           | `${IP_SVLNAS}`                                                        | Host-side `dccd.sh` status reporting                                                                             |
-| Home Assistant webhook hostname | `${IP_HOME}`, not assumed to be the NAS                               | Gatus custom alert webhook                                                                                       |
-| JetKVM management hostname      | Existing gateway-owned management record; reuse rather than duplicate | Homepage server-side `siteMonitor`                                                                               |
-| NAS management hostname         | `${IP_SVLNAS}`                                                        | Homepage server-side `siteMonitor` and management access                                                         |
-| Pocket ID hostname              | `${IP_SVLNAS}`                                                        | traefik-forward-auth and Dozzle server-side OIDC discovery, token, JWKS and userinfo calls to `id.${DOMAINNAME}` |
+| Hostname role | Destination | Known consumer |
+| - | - | - |
+| Gatus status hostname | `${IP_SVLNAS}` | Host-side `dccd.sh` status reporting |
+| Home Assistant webhook hostname | `${IP_HOME}`, not assumed to be the NAS | Gatus custom alert webhook |
+| JetKVM management hostname | Existing gateway-owned management record; reuse rather than duplicate | Homepage server-side `siteMonitor` |
+| NAS management hostname | `${IP_SVLNAS}` | Homepage server-side `siteMonitor` and management access |
+| Pocket ID hostname | `${IP_SVLNAS}` | traefik-forward-auth and Dozzle server-side OIDC discovery, token, JWKS and userinfo calls to `id.${DOMAINNAME}` |
 
 Keep the NAS, Gatus, Home Assistant, and Pocket ID records in Unbound's tracked
 `services/adguard/config/unbound/conf.d/a-records.conf` as well. Update the gateway
@@ -109,14 +109,14 @@ Important consumer limits:
 AdGuard and independent Unbound or equivalent backend. Neither public resolution
 nor internal answers may depend on the NAS-local resolver being available.
 
-| Area                        | Required configuration                                                                                                                                                                                                 |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Shared DNS data             | Treat tracked Unbound local-data/templates as the source of truth; distribute the same records, record-address inputs, and selected domain-variable inputs to both backends, including zone/alias and A/AAAA behaviour |
-| Filtering and client policy | Keep AdGuard policy settings and values consistent on both resolvers                                                                                                                                                   |
-| Host-specific configuration | Set each host's IPs, service endpoints, storage, and secret identities separately; do not blindly clone runtime data or keys                                                                                           |
-| Client VLANs                | Advertise both local resolver IPs through DHCP and compatible IPv6 DNS advertisements where applicable; no public/cloud third resolver; refresh leases and manual overrides                                            |
-| TrueNAS host                | Prefer the independent second resolver, optionally listing NAS-local AdGuard as an additional resolver; ordering does not guarantee exclusive use                                                                      |
-| Gateway                     | Keep its public upstream and small manual record set as a recovery path; do not make it depend exclusively on NAS-local DNS again                                                                                      |
+| Area | Required configuration |
+| - | - |
+| Shared DNS data | Treat tracked Unbound local-data/templates as the source of truth; distribute the same records, record-address inputs, and selected domain-variable inputs to both backends, including zone/alias and A/AAAA behaviour |
+| Filtering and client policy | Keep AdGuard policy settings and values consistent on both resolvers |
+| Host-specific configuration | Set each host's IPs, service endpoints, storage, and secret identities separately; do not blindly clone runtime data or keys |
+| Client VLANs | Advertise both local resolver IPs through DHCP and compatible IPv6 DNS advertisements where applicable; no public/cloud third resolver; refresh leases and manual overrides |
+| TrueNAS host | Prefer the independent second resolver, optionally listing NAS-local AdGuard as an additional resolver; ordering does not guarantee exclusive use |
+| Gateway | Keep its public upstream and small manual record set as a recovery path; do not make it depend exclusively on NAS-local DNS again |
 
 Both backends must resolve gateway-owned management names (JetKVM role) through
 replicated address records or narrowly scoped conditional forwarding of the
@@ -162,12 +162,12 @@ All of these tweaks are consolidated into a single script, `scripts/host-init.sh
 
 Register the script in the TrueNAS GUI under **System Settings → Advanced → Init/Shutdown Scripts**:
 
-| Setting | Value                                             |
-| ------- | ------------------------------------------------- |
-| Type    | Command                                           |
+| Setting | Value |
+| - | - |
+| Type | Command |
 | Command | `bash /home/truenas_admin/host-init/host-init.sh` |
-| When    | Post Init                                         |
-| Enabled | Yes                                               |
+| When | Post Init |
+| Enabled | Yes |
 
 Use **Type: Command**, not **Type: Script**. The Script file picker only browses paths under `/mnt`, so it cannot select the `/home` mirror; Command is a free-text field with no path restriction.
 
@@ -191,14 +191,14 @@ The repository lives on an **encrypted ZFS dataset** at `/mnt/vm-pool/apps`, whi
 
 To fix this, `scripts/dccd.sh` mirrors the script to an **unencrypted, always-mounted** boot-pool path that is available immediately at boot:
 
-| Property        | Value                                                                                      |
-| --------------- | ------------------------------------------------------------------------------------------ |
-| Function        | `sync_host_init()` in `scripts/dccd.sh`                                                    |
-| Destination     | `/home/truenas_admin/host-init/` (override via `HOST_INIT_SYNC_DEST`)                      |
-| Files mirrored  | `host-init.sh` → `host-init/host-init.sh`, `lib/log.sh` → `host-init/lib/log.sh`           |
-| When it runs    | Every TrueNAS-mode (`-t`) dccd run, immediately after `update_compose_files()`             |
+| Property | Value |
+| - | - |
+| Function | `sync_host_init()` in `scripts/dccd.sh` |
+| Destination | `/home/truenas_admin/host-init/` (override via `HOST_INIT_SYNC_DEST`) |
+| Files mirrored | `host-init.sh` → `host-init/host-init.sh`, `lib/log.sh` → `host-init/lib/log.sh` |
+| When it runs | Every TrueNAS-mode (`-t`) dccd run, immediately after `update_compose_files()` |
 | Update strategy | Overwrites the destination unconditionally on every run (no change tracking — kept simple) |
-| Privileges      | Plain `cp` (no `sudo`) into the user-owned `/home/truenas_admin` path                      |
+| Privileges | Plain `cp` (no `sudo`) into the user-owned `/home/truenas_admin` path |
 
 The `lib/log.sh` dependency is preserved under `host-init/lib/log.sh` so the relative `source` inside `host-init.sh` still resolves. The copy runs **without `sudo`**, writing only to the user-owned `/home/truenas_admin` path, so it stays safe to run from a passwordless cron job. The destination can be changed by setting `HOST_INIT_SYNC_DEST` (default `/home/truenas_admin/host-init`); the Post Init command must then point at `<HOST_INIT_SYNC_DEST>/host-init.sh` to match.
 
@@ -210,12 +210,12 @@ The `lib/log.sh` dependency is preserved under `host-init/lib/log.sh` so the rel
 
 `scripts/host-init.sh` performs four independent, idempotent blocks:
 
-| Block                  | Action                                                                                                                                     | Why                                                                                                                                                            |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Intel NIC offload      | Runs `ethtool -K <nic> tso off gso off` on `enp0s31f6` and `eno1` (only if present)                                                        | The Intel I219 (`e1000e` driver) periodically resets under load with "Detected Hardware Unit Hang" unless segmentation offload is off                          |
-| Host sysctl tuning     | Sets `net.ipv4.igmp_max_memberships=256`                                                                                                   | The default of 20 is too low for matter-server's Zeroconf multicast joins (see below)                                                                          |
+| Block | Action | Why |
+| - | - | - |
+| Intel NIC offload | Runs `ethtool -K <nic> tso off gso off` on `enp0s31f6` and `eno1` (only if present) | The Intel I219 (`e1000e` driver) periodically resets under load with "Detected Hardware Unit Hang" unless segmentation offload is off |
+| Host sysctl tuning | Sets `net.ipv4.igmp_max_memberships=256` | The default of 20 is too low for matter-server's Zeroconf multicast joins (see below) |
 | Avahi mDNS coexistence | Sets `disallow-other-stacks=no` in `/etc/avahi/avahi-daemon.conf`, removes a redundant `deny-interfaces` line, and restarts `avahi-daemon` | Lets the matter-server container share mDNS UDP port 5353 with the host's Avahi, and prevents an overflow-prone interface list from breaking Avahi (see below) |
-| Incus dnsmasq port     | Runs `incus network set incusbr0 raw.dnsmasq="port=5354"`                                                                                  | Moves the `incusbr0` bridge's dnsmasq off port 5353 so it never contends with matter-server's mDNS responder                                                   |
+| Incus dnsmasq port | Runs `incus network set incusbr0 raw.dnsmasq="port=5354"` | Moves the `incusbr0` bridge's dnsmasq off port 5353 so it never contends with matter-server's mDNS responder |
 
 Every full run (Post Init or by hand) applies the NIC, sysctl and Incus blocks. The Avahi block is applied at boot only when `/etc/avahi/avahi-daemon.conf` already exists. Every full run also arms the transient `host-init-avahi.path` watcher, which re-applies it whenever TrueNAS writes to `/etc/avahi`, and the transient `host-init-avahi-reconcile.timer`, which re-checks it every 5 minutes (see [Boot timing and config regeneration](#boot-timing-and-config-regeneration)).
 
@@ -297,7 +297,7 @@ On TrueNAS SCALE 24.10 through 25.10.x (community edition), the middleware-gener
 - `runargv`: the full argument vector of the command
 - `runenv`: the full environment of the command
 
-These records land in the systemd journal, which Alloy ships to Grafana Cloud Loki. TrueNAS also stores them as SUDO events in its own audit database (**System → Audit**). TrueNAS 26.0 and later set the two Defaults only on support-entitled (Enterprise) systems (NAS-140319, "Disable sudo auditing on community edition"), so community hosts on 26.0 or later no longer produce these records.
+These records land in the systemd journal. On svlnas, `vector-journal` ships the journal only to the local VictoriaLogs and drops sudo audit records (see [Host-Side Mitigation](#host-side-mitigation)); svlazext ships no journal while the VM is offline. TrueNAS also stores them as SUDO events in its own audit database (**System → Audit**). TrueNAS 26.0 and later set the two Defaults only on support-entitled (Enterprise) systems (NAS-140319, "Disable sudo auditing on community edition"), so community hosts on 26.0 or later no longer produce these records.
 
 ### Rules for Host Scripts
 
@@ -318,7 +318,12 @@ These rules apply to every script that runs on the TrueNAS host, especially unde
 
 The sudoers Defaults are generated by the middleware and are not configurable from the TrueNAS UI or API. Do not hand-edit `/etc/sudoers`: the middleware regenerates it. The durable host-side fix is upgrading to TrueNAS 26.0 or later, which no longer enables `log_subcmds` and JSON logging on community systems. Until then, the repo-side rules above are what protect 24.10 to 25.10 hosts.
 
-Alloy's journal pipeline adds a second layer. It replaces every complete `runenv` and `submitenv` array with the string `"<redacted>"` before shipping, and fails closed by dropping any line where either key is still followed by anything other than a string (for example a truncated array) (see [Architecture § Alloy Metrics Scrape Entrypoint](ARCHITECTURE.md#alloy-metrics-scrape-entrypoint) and `tests/alloy/journal_sudo_redaction.bats`). `runargv` is shipped as-is for its audit value, so a secret on argv still reaches Loki. Redaction applies only to what Alloy ships: the local journal and the TrueNAS audit database keep the full records.
+The journal pipeline adds a second layer. It replaces every complete `runenv` and `submitenv` array with the string `"<redacted>"` before shipping, and fails closed by dropping any line where either key is still followed by anything other than a string (for example a truncated array).
+
+- **svlnas:** `vector-journal` also drops every sudo audit record (`identifier=sudo`) and every `dccd` line with a secret-looking assignment, and ships the journal only to the local VictoriaLogs. The redaction covers records relayed under another tag. See [Vector § Journal Pipeline](services/vector.md#journal-pipeline) and `tests/vector/journal.vector-test.yaml`.
+- **svlazext:** no journal pipeline while the VM is offline. Its former Alloy pipeline shipped `runargv` as-is to Grafana Cloud Loki; both were retired in [#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765).
+
+The pipeline is not a reason to relax the rules above: never put secrets on argv, on any host. Redaction and drops apply only to what the pipeline ships: the local journal and the TrueNAS audit database keep the full records.
 
 Sources (checked 2026-12-18):
 
@@ -326,6 +331,127 @@ Sources (checked 2026-12-18):
 - TrueNAS 26 sudoers template, audit Defaults for entitled systems only: [`sudoers.mako` (stable/26)](https://github.com/truenas/middleware/blob/stable/26/src/middlewared/middlewared/etc_files/local/sudoers.mako)
 - Cron wrapper `run_command_with_user_context`: [`user_context.py` (stable/goldeye)](https://github.com/truenas/middleware/blob/stable/goldeye/src/middlewared/middlewared/utils/user_context.py)
 - `log_subcmds` and `log_format`: [sudoers manual](https://www.sudo.ws/docs/man/sudoers.man/)
+
+## TrueNAS Health Report
+
+`scripts/truenas-health-report.sh` takes a read-only health snapshot of svlnas once a night. It logs only what node_exporter cannot see, as compact logfmt lines. Each line goes to stdout and, through `scripts/lib/log.sh`, to the systemd journal with tag `truenas-health`. `vector-journal` ships the lines to VictoriaLogs as stream `{host="svlnas", job="journal", identifier="truenas-health"}`, where each message reads `INFO event=...`. A weekly coordinator watch (D328) reads these lines together with VictoriaMetrics. Tracking issue: [#1898](https://github.com/DevSecNinja/truenas-apps/issues/1898) (D329). For queries, see [Queries § TrueNAS Health Report](QUERIES.md#truenas-health-report) and [Queries § Hardware Temperatures](QUERIES.md#hardware-temperatures).
+
+### What It Logs
+
+| Data | Source | Lines |
+| - | - | - |
+| Version, uptime, ECC memory | `system.info` | `event=system` |
+| Active TrueNAS alerts (`klass` and `level` only) | `alert.list` | `event=alert`, `event=alerts` |
+| Pool and boot-pool health, errors, scrub age | `pool.query`, `boot.get_state`, `pool.scrub.query` | `event=pool_health` |
+| Disk inventory and SCSI or NVMe address | `disk.query`, `/sys/block` | `event=disk` |
+| SMART health, counters and last self-test | `smartctl -n standby -j -a` | `event=smart` |
+| SMART test cron jobs | `cronjob.query` | `event=smart_schedule` |
+| Periodic snapshot, replication, Cloud Sync and TrueCloud Backup tasks | `pool.snapshottask.query`, `replication.query`, `cloudsync.query`, `cloud_backup.query` | `event=task` |
+| App state | `app.query` | `event=app`, `event=apps` |
+| UPS service state | `service.query` | `event=ups` |
+| Host NIC error counters | `/sys/class/net` | `event=nic` |
+
+NIC counters come from sysfs because node_exporter reads its own network namespace ([#1621](https://github.com/DevSecNinja/truenas-apps/issues/1621)).
+
+TrueNAS 25.10's API has no SMART query methods any more. The "Remove SMART support" migration dropped smartd, and scheduled SMART tests became cron jobs that run `midclt call disk.smart_test`; `event=smart_schedule` counts them. The middleware's SMART alert source still raises `SMARTUncorrectedErrors` and `SMARTFailedSelfTest`, which show up as `event=alert`.
+
+### What Stays a Metric
+
+Temperatures, ECC errors and the pool online state are node_exporter metrics, so the script does not log them.
+
+- **SATA drive temperatures:** TrueNAS loads the `drivetemp` kernel module at boot, so the `hwmon` collector exports them. The chips are named `target<H>:<C>:<T>_<H>:<C>:<T>:<L>` with `chip_name="drivetemp"` in `node_hwmon_chip_names`. `drivetemp` has no `temp1_label`, so a join with `node_hwmon_sensor_label` drops them. Filter on `chip=~"target.*"` instead.
+- **Chip to disk:** the `hctl` field of `event=disk` (for example `4:0:0:0`) maps a chip to its device and pool.
+- **NVMe and CPU temperatures:** `hwmon` collector.
+- **ECC errors:** `edac` collector; see [Queries § EDAC Memory Errors](QUERIES.md#edac-memory-errors).
+- **Pool online state:** `node_zfs_zpool_state`; see [Queries § Host Metrics](QUERIES.md#host-metrics).
+
+<!-- dprint-ignore -->
+!!! warning "Known finding: target3 reads 0 °C"
+    On svlnas the drivetemp chip `target3` (likely the Crucial M4 boot SSD) has read 0 °C for at least 7 days. Find the disk whose `hctl` starts with `3:` in `event=disk`, then compare the `temp` field of its `event=smart` line or run `sudo smartctl -n standby -a /dev/<dev>`.
+
+### Read-Only and Secret-Free
+
+- Middleware calls go through `mw_call`, which refuses any method outside `MW_ALLOWED`. Every allowed method is a `.query`, `.list`, `.info` or `.get_state` call.
+- Every API result is piped straight into a jq filter that keeps named, non-secret fields. Raw output is never stored, printed or logged. `replication.query` returns `encryption_key` and SSH credentials in plain text, and Cloud Sync and TrueCloud Backup tasks embed credentials.
+- `ups.config` returns the monitor password in plain text and is never called.
+- Free-text fields (alert text, job errors, logs) are never logged. Every value is reduced to `[A-Za-z0-9._:/@+-]`.
+- smartctl only runs as `smartctl -n standby -j -a`. It starts no test and does not wake a sleeping disk.
+- No secret goes on argv or into the environment, so [sudo audit logging](#sudo-audit-logging-and-secret-hygiene) records nothing sensitive.
+- `tests/truenas-health-report/truenas_health_report.bats` enforces the allowlist, checks that no fixture secret reaches the output or the journal, and checks that Vector's `journal_filter` keeps every line shape.
+
+### Dependencies and Runtime
+
+The script needs bash, `midclt`, `jq` and `smartctl` from the TrueNAS base system, plus sysfs. There is nothing to install, and the jq filters work with jq 1.6. `midclt` and `smartctl` run through sudo unless the script runs as root. A run makes about 13 middleware calls plus one smartctl call per disk, takes roughly 10 to 25 s and writes 30 to 50 lines. It changes nothing on the host.
+
+| Option | Effect |
+| - | - |
+| `--no-smart` | Skip smartctl (no `event=smart` lines) |
+| `--no-log` | Print the lines only; write nothing to the journal |
+| `-h`, `--help` | Show the help |
+
+| Exit code | Meaning |
+| - | - |
+| `0` | Every read worked |
+| `1` | A read failed. It logs `event=error step=<method or smartctl:dev>`, counts in `failed_calls` and prints `ERROR <step> failed.` on stderr. The other sections still run. A SMART read where smartctl reports a failed SMART command (exit status bit 2) still logs its `event=smart` line, because the data may only be incomplete, and also counts as failed. Bits 0 and 1 (outside standby) log no `event=smart` line. |
+| `2` | Usage error, or `midclt` or `jq` is missing |
+
+When it writes to the journal, the script also prints `Journal: wrote N line(s) with tag truenas-health.` on stderr.
+
+### Line Reference
+
+`-` means unknown. Timestamps are Unix seconds, and ages are computed at run time.
+
+| Event | Fields | Notes |
+| - | - | - |
+| `system` | `version uptime_s ecc` | One per run |
+| `alert` | `klass level since` | One per active, non-dismissed alert |
+| `alerts` | `total emergency alert critical error warning notice info dismissed` | Alert counts per level |
+| `pool_health` | `pool status healthy warning read_err write_err cksum_err scan_fn scan_state scan_end scan_errors scrub_age_d scrub_threshold_d scrub_enabled` | One per pool plus boot-pool. Error counts are summed over all vdevs. `scrub_age_d` is `-` when the last scan was not a scrub. boot-pool has no scrub task, so `scrub_threshold_d` and `scrub_enabled` are `-`. |
+| `disk` | `dev type pool bus model serial4 hctl` | `serial4` is the last 4 characters of the serial. `hctl` is the SCSI address (H:C:T:L) or the NVMe controller, such as `nvme0`. |
+| `smart` | `dev proto standby passed poh temp`, the protocol fields below, then `test test_passed test_age_h` | `test` is the latest self-test type (`extended`, `short`) or `none`. `test_age_h` is power-on hours since it ran. A disk in standby logs only `dev` and `standby=true`. |
+| `smart_schedule` | `jobs enabled long` | Counts of SMART test cron jobs |
+| `task` | `kind id name enabled state last age_h` | `kind` is `snapshot`, `replication`, `cloudsync` or `cloud_backup`. Snapshot and replication states: `FINISHED`, `RUNNING`, `ERROR`, `PENDING`. Cloud states: `SUCCESS`, `FAILED`, `ABORTED`, `RUNNING`. |
+| `app` | `name state` | One per app not `RUNNING` (`CRASHED`, `DEPLOYING`, `STOPPED`, `STOPPING`) |
+| `apps` | `total running not_running image_updates upgrades` | App counts |
+| `ups` | `enabled state` | UPS service state |
+| `nic` | `if oper speed rx_errors tx_errors rx_dropped rx_crc_errors carrier_changes` | Physical NICs only. Counters run since boot. |
+| `error` | `step` | A failed read |
+| `summary` | `format=1 duration_s calls failed_calls disks smart_read lines` | Always last. It is the heartbeat. |
+
+| SMART protocol | Fields |
+| - | - |
+| ATA | `realloc pending offline_unc crc reported_unc cmd_timeout` (raw values of attributes 5, 197, 198, 199, 187 and 188) |
+| NVMe | `crit_warning pct_used spare spare_thresh media_err err_log unsafe_shutdowns` |
+| SCSI | `grown_defects uncorrected` |
+
+An ATA line from the test fixtures:
+
+```text
+event=smart dev=sdb proto=ATA standby=false passed=true poh=31234 temp=34 realloc=8 pending=2 offline_unc=0 crc=1 reported_unc=0 cmd_timeout=- test=extended test_passed=false test_age_h=170
+```
+
+### Run It by Hand
+
+```sh
+sudo bash /mnt/vm-pool/apps/scripts/truenas-health-report.sh --no-log
+```
+
+`--no-log` prints the lines without writing them to the journal.
+
+### Schedule
+
+Creating the cron job is an owner step. In the TrueNAS UI, open **System → Advanced Settings → Cron Jobs → Add**:
+
+| Setting | Value |
+| - | - |
+| Description | `TrueNAS health report` |
+| Command | `bash /mnt/vm-pool/apps/scripts/truenas-health-report.sh` |
+| Run As User | `root` |
+| Schedule | Custom `15 6 * * *` (daily at 06:15) |
+| Hide Standard Output | Selected |
+| Hide Standard Error | Unselected |
+
+Cron must not hide standard error; see [Architecture § Shell Script Logging](ARCHITECTURE.md#shell-script-logging). The cron job config is not in Git, so re-create it after a rebuild; see [Disaster Recovery § Step 11](DISASTER-RECOVERY.md#step-11-re-enable-the-cron-job).
 
 ## UID/GID Allocation
 
@@ -343,31 +469,32 @@ All servers and workstations follow a structured naming scheme:
 <type><os>[az]<description>
 ```
 
-| Segment         | Values          | Meaning                                          |
-| --------------- | --------------- | ------------------------------------------------ |
-| `<type>`        | `sv`            | Server                                           |
-|                 | `ws`            | Workstation                                      |
-| `<os>`          | `l`             | Linux                                            |
-|                 | `w`             | Windows                                          |
-| `[az]`          | `az` (optional) | Running in Azure; omit for on-premises           |
-| `<description>` | short noun      | What the machine does (e.g. `nas`, `dev`, `ext`) |
+| Segment | Values | Meaning |
+| - | - | - |
+| `<type>` | `sv` | Server |
+| | `ws` | Workstation |
+| `<os>` | `l` | Linux |
+| | `w` | Windows |
+| `[az]` | `az` (optional) | Running in Azure; omit for on-premises |
+| `<description>` | short noun | What the machine does (e.g. `nas`, `dev`, `ext`) |
 
 **Examples:**
 
-| Name       | Meaning                                       |
-| ---------- | --------------------------------------------- |
-| `svlnas`   | Server · Linux · NAS (the TrueNAS host)       |
-| `svlazdev` | Server · Linux · Azure · development VM       |
-| `svlazext` | Server · Linux · Azure · external-facing      |
-| `wsldev`   | Workstation · Linux · development workstation |
+| Name | Meaning |
+| - | - |
+| `svlnas` | Server · Linux · NAS (the TrueNAS host) |
+| `svlazdev` | Server · Linux · Azure · development VM |
+| `svlazext` | Server · Linux · Azure · external-facing |
+| `svlazorca` | Server · Linux · Azure · Orca agent server |
+| `wsldev` | Workstation · Linux · development workstation |
 
 ### ID Ranges
 
-| Range     | Purpose                                          |
-| --------- | ------------------------------------------------ |
-| 911       | Reserved for Plex (LinuxServer image default)    |
-| 3100–3199 | Per-app service accounts (UID = GID)             |
-| 3200+     | Shared purpose groups (no matching user account) |
+| Range | Purpose |
+| - | - |
+| 911 | Reserved for Plex (LinuxServer image default) |
+| 3100–3199 | Per-app service accounts (UID = GID) |
+| 3200+ | Shared purpose groups (no matching user account) |
 
 Each service account has a matching `svc-app-<name>` group created at the same GID as its UID. These groups are **GID reservations only** — they exist to prevent TrueNAS from assigning the GID to an unrelated group in the future. The app's _functional_ primary group is typically a shared purpose group (e.g., `media` at GID 3200), not the `svc-app-*` placeholder. There is generally no need to add `truenas_admin` or other users to the `svc-app-*` groups. Dawarich is an exception: `truenas_admin` belongs to `svc-app-dawarich` for operational access to its mode `770` runtime directories.
 
@@ -384,38 +511,39 @@ An SMB password is still required when SSH is public-key-only.
 
 ### App Service Accounts
 
-| UID/GID | TrueNAS user              | Service(s)                                                                                                                    | Git-tracked config?                                                                     |
-| ------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| 3101    | `svc-app-adguard`         | adguard, adguard-init, adguard-unbound-init                                                                                   | No (`./data/conf`)                                                                      |
-| 3140    | `svc-app-airtrail`        | airtrail, airtrail-db-backup process; airtrail-init ownership target (not provisioned yet)                                    | Read-only Squid config for the egress proxy (`./config`); no runtime writes             |
-| 3125    | `svc-app-alloy`           | alloy, alloy-init                                                                                                             | Yes (`./config`)                                                                        |
-| 3126    | `svc-app-bitwarden`       | bitwarden                                                                                                                     | No                                                                                      |
-| 3131    | `svc-app-changedetection` | changedetection; changedetection-init ownership target                                                                        | No (`./data`)                                                                           |
-| 3128    | `svc-app-dawarich`        | dawarich, dawarich-sidekiq, dawarich-init, dawarich-db-backup                                                                 | No                                                                                      |
-| 3109    | `svc-app-dozzle`          | dozzle, dozzle-init                                                                                                           | No                                                                                      |
-| 3119    | `svc-app-drawio`          | drawio                                                                                                                        | No                                                                                      |
-| 3104    | `svc-app-echo`            | echo-server                                                                                                                   | No                                                                                      |
-| 3103    | `svc-app-gatus`           | gatus, gatus-db-backup                                                                                                        | No                                                                                      |
-| 3102    | `svc-app-homepage`        | homepage, homepage-init                                                                                                       | Yes (`./config`)                                                                        |
-| 3106    | `svc-app-immich`          | immich-server, immich-ml, immich-init                                                                                         | No                                                                                      |
-| 3130    | `svc-app-karakeep`        | karakeep, karakeep-workers, karakeep-meilisearch, karakeep-init, karakeep-db-backup                                           | No                                                                                      |
-| 3124    | `svc-app-matter`          | matter-server, matter-server-init                                                                                             | No                                                                                      |
-| 3129    | `svc-app-memos`           | memos, memos-init                                                                                                             | No                                                                                      |
-| 3107    | `svc-app-metube`          | metube, metube-init                                                                                                           | No                                                                                      |
-| 3122    | `svc-app-mosquitto`       | mosquitto, mosquitto-init                                                                                                     | Yes (`./config`)                                                                        |
-| 3132    | `svc-app-open-archiver`   | open-archiver, open-archiver-migrate, open-archiver-meilisearch, open-archiver-db-backup; open-archiver-init ownership target | Read-only SQL init hook (`./config`); no runtime writes                                 |
-| 3127    | `svc-app-openclaw`        | openclaw, openclaw-init, openclaw-mcp-install                                                                                 | No                                                                                      |
-| 3120    | `svc-app-outline`         | outline-db-backup†                                                                                                            | No                                                                                      |
-| 3133    | `svc-app-pocket-id`       | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned)                           | Read-only backup guard (`./config`)                                                     |
-| 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                                                        |
-| 3105    | `svc-app-tfa`             | traefik-forward-auth, init                                                                                                    | No (`./data`)                                                                           |
-| 3134    | `svc-app-trek`            | trek, trek-db-backup process; trek-init ownership target                                                                      | Read-only backup wrapper (`./config`)                                                   |
-| 3137    | `svc-app-trek-export`     | trek-export; trek-export-init ownership target                                                                                | No (read-only script mount)                                                             |
-| 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                                                      |
-| 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                                                      |
-| 3145    | `svc-app-wallos`          | wallos, wallos-db-backup process; wallos-init ownership target (not provisioned yet)                                          | Read-only start script, nginx, PHP-FPM and Squid config (`./config`); no runtime writes |
-| 3139    | `svc-app-warehouse`       | warehouse-db-backup process; warehouse-init ownership target is PostgreSQL image identity `70:70`                             | Read-only SQL init hook (`./config`); no runtime writes                                 |
-| 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                                                        |
+| UID/GID | TrueNAS user | Service(s) | Git-tracked config? |
+| - | - | - | - |
+| 3101 | `svc-app-adguard` | adguard, adguard-init, adguard-unbound-init | No (`./data/conf`) |
+| 3140 | `svc-app-airtrail` | airtrail, airtrail-db-backup process; airtrail-init ownership target (not provisioned yet) | Read-only Squid config for the egress proxy (`./config`); no runtime writes |
+| 3126 | `svc-app-bitwarden` | bitwarden | No |
+| 3131 | `svc-app-changedetection` | changedetection; changedetection-init ownership target | No (`./data`) |
+| 3128 | `svc-app-dawarich` | dawarich, dawarich-sidekiq, dawarich-init, dawarich-db-backup | No |
+| 3109 | `svc-app-dozzle` | dozzle, dozzle-init | No |
+| 3119 | `svc-app-drawio` | drawio | No |
+| 3104 | `svc-app-echo` | echo-server | No |
+| 3103 | `svc-app-gatus` | gatus, gatus-sidecar, gatus-db-backup; gatus-init ownership target | No |
+| 3102 | `svc-app-homepage` | homepage, homepage-init | Yes (`./config`) |
+| 3106 | `svc-app-immich` | immich-server, immich-ml, immich-init | No |
+| 3130 | `svc-app-karakeep` | karakeep, karakeep-workers, karakeep-meilisearch, karakeep-init, karakeep-db-backup | No |
+| 3124 | `svc-app-matter` | matter-server, matter-server-init | No |
+| 3129 | `svc-app-memos` | memos, memos-init | No |
+| 3107 | `svc-app-metube` | metube, metube-init | No |
+| 3122 | `svc-app-mosquitto` | mosquitto, mosquitto-init, mosquitto-passwd | Yes (`./config`) |
+| 3127 | `svc-app-openclaw` | openclaw, openclaw-init, openclaw-mcp-install, openclaw-config-check | No |
+| 3120 | `svc-app-outline` | outline-db-backup† | No |
+| 3133 | `svc-app-pocket-id` | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned) | Read-only backup guard (`./config`) |
+| 3100 | `svc-app-traefik` | traefik, traefik-init | Yes (`./config`) |
+| 3105 | `svc-app-tfa` | traefik-forward-auth, init | No (`./data`) |
+| 3134 | `svc-app-trek` | trek, trek-db-backup process; trek-init ownership target | Read-only backup wrapper (`./config`) |
+| 3137 | `svc-app-trek-export` | trek-export; trek-export-init ownership target | No (read-only script mount) |
+| 3118 | `svc-app-tubesync` | tubesync | No |
+| 3108 | `svc-app-unifi` | unifi, unifi-db-backup | No |
+| 3146 | `svc-app-vector` | vector, vector-syslog, vector-journal (and GID 102, `systemd-journal` on svlnas); vector-init ownership target (not provisioned yet) | Read-only pipeline config (`./config`); no runtime writes |
+| 3142 | `svc-app-victoria` | victoria-metrics, victoria-logs; victoria-init ownership target (not provisioned yet) | No |
+| 3149 | `svc-app-vmagent` | vmagent, node-exporter; vmagent-init ownership target (not provisioned yet) | Read-only scrape config (`./config`); no runtime writes |
+| 3145 | `svc-app-wallos` | wallos, wallos-db-backup process; wallos-init ownership target (not provisioned yet) | Read-only start script, nginx, PHP-FPM and Squid config (`./config`); no runtime writes |
+| 3139 | `svc-app-warehouse` | warehouse-db-backup process, warehouse-load (inbox ACL reader); warehouse-init target is PostgreSQL `70:70` | Read-only SQL hook and loader (`./config`); no writes |
+| 3123 | `svc-app-wmbusmeters` | wmbusmeters, wmbusmeters-init | Yes (`./config`) |
 
 † The `outlinewiki/outline` image does not support PUID/PGID — it runs as the
 image-internal `node` user, explicitly selected by `user: "1000:1000"`.
@@ -437,19 +565,6 @@ image ignores `USER_DBBACKUP`
 ([#1382](https://github.com/DevSecNinja/truenas-apps/issues/1382)). The egress
 proxy and exporter use `65534:65534`. UIDs `3135` to `3139` are claimed by open
 pull requests. See [AirTrail](services/airtrail.md).
-
-The registry's `svc-app-wallos` account (key `wallos`, not provisioned yet)
-has UID and primary GID `3145`, no shared-purpose group memberships, and
-`admin_group_member: false`. The app runs directly as `3145:3145`, and
-`wallos-init` assigns `./data/db` and `./data/logos` to it. The nfrastack
-`4.9.2` backup supervisor starts as root, then creates and checks the
-image-local `wallosbackup` identity with the same UID and GID through
-`CONTAINER_INIT_PRE_COMMAND` and `DBBACKUP_USER`/`DBBACKUP_GROUP`. The egress
-proxy uses `65534:65534`. Wallos takes `3145` because `3135`, `3136`, `3138`,
-`3141`, `3142`, `3143` and `3144` are claimed by open pull requests or other
-new apps (#1238 copilot-host, #1247 gitea, #1338 paperless, #1526 signal,
-#1543 victoria, #1557 Hermes, and NetBox). See
-[Wallos](services/wallos.md).
 
 The `svc-app-changedetection` account has UID `3131`, primary group
 `svc-app-changedetection` (GID `3131`), and no shared-purpose group memberships.
@@ -479,34 +594,6 @@ process uses this identity. `karakeep-chrome` uses DHI's `65532:65532`,
 while its proxy uses `65534:65534`.
 Neither needs a new TrueNAS account or shared-group membership.
 
-#### Open Archiver Identity
-
-| Username                | UID  | Primary group           | Primary GID | Shared memberships | Services using the identity                                             |
-| ----------------------- | ---- | ----------------------- | ----------- | ------------------ | ----------------------------------------------------------------------- |
-| `svc-app-open-archiver` | 3132 | `svc-app-open-archiver` | 3132        | None               | App, migrations, Meilisearch, backup process, and init ownership target |
-
-Registry key `open-archiver` sets `admin_group_member=false`: the preparation
-helper does not add the administrator to this private service group. The backup
-supervisor starts as root. Its idempotent `CONTAINER_INIT_PRE_COMMAND` uses
-the verified image-provided `adduser`/`addgroup` tools to create the
-image-local `archivebackup` user/group and assert the dedicated UID and
-primary GID, selected through `DBBACKUP_USER` and `DBBACKUP_GROUP`.
-An earlier Open Archiver run showed that `USER_DBBACKUP`/`GROUP_DBBACKUP`
-were ignored and dumps retained image-default ownership. The explicit named
-identity corrected this: the rootless Podman AMD64 synthetic run verified
-output directory ownership `3132:3132`, mode `0700`, and fresh dump mode
-`0600`. This is not evidence of host provisioning or deployment.
-The init container also starts as root; it assigns the declared service
-identities to runtime directory roots rather than running as the app account.
-Routine init does not
-repair nested files; restored trees require the explicit
-[permission repair procedure](BACKUP.md#recovery-procedure).
-
-PostgreSQL uses image identity `70:70`, Valkey uses `999:1000`, and Tika uses
-`35002:35002`, as declared in Compose. These do not require additional TrueNAS
-service accounts. Use elevated operator access for recovery; do not broaden
-private data permissions or grant shared media/document group access.
-
 #### TREK Identity
 
 Registry key `trek` declares the account below (`account_id: 3134`,
@@ -514,9 +601,9 @@ Registry key `trek` declares the account below (`account_id: 3134`,
 `truenas-prep-app.sh trek` provisions it during the
 [post-merge deployment](services/trek.md#post-merge-deployment).
 
-| App  | Username       | UID  | Primary group  | Primary GID | Shared memberships | Services using the identity                                           |
-| ---- | -------------- | ---- | -------------- | ----------- | ------------------ | --------------------------------------------------------------------- |
-| TREK | `svc-app-trek` | 3134 | `svc-app-trek` | 3134        | None               | `trek`, `trek-db-backup` backup process, `trek-init` ownership target |
+| App | Username | UID | Primary group | Primary GID | Shared memberships | Services using the identity |
+| - | - | - | - | - | - | - |
+| TREK | `svc-app-trek` | 3134 | `svc-app-trek` | 3134 | None | `trek`, `trek-db-backup` backup process, `trek-init` ownership target |
 
 Init and the backup supervisor start as root; they do not run as the host
 account. Backup's pre-init creates and checks image-local `trekbackup` using
@@ -531,13 +618,16 @@ Registry key `warehouse` declares the account below (`account_id: 3139`,
 during the [rollout after merge](services/warehouse.md#rollout-after-merge);
 host provisioning is pending.
 
-| App       | Username            | UID  | Primary group       | Primary GID | Shared memberships | Services using the identity          |
-| --------- | ------------------- | ---- | ------------------- | ----------- | ------------------ | ------------------------------------ |
-| Warehouse | `svc-app-warehouse` | 3139 | `svc-app-warehouse` | 3139        | None               | `warehouse-db-backup` backup process |
+| App | Username | UID | Primary group | Primary GID | Shared memberships | Services using the identity |
+| - | - | - | - | - | - | - |
+| Warehouse | `svc-app-warehouse` | 3139 | `svc-app-warehouse` | 3139 | None | `warehouse-db-backup` backup process, `warehouse-load`; inbox ACL Read entry |
 
 The backup supervisor starts as root. Its idempotent
 `CONTAINER_INIT_PRE_COMMAND` creates and checks image-local `warehousebackup`
 with this UID and primary GID, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`.
+`warehouse-load` runs directly as `3139:3139`. The
+[inbox dataset](#warehouse-storage) ACL names this account with Read only, so
+the loader cannot change or delete inbox files.
 PostgreSQL uses image identity `70:70`, which `warehouse-init` assigns to
 `./data/postgres`; the exporter runs as `65534:65534`. Neither needs a TrueNAS
 account.
@@ -548,9 +638,9 @@ Registry key `pocket-id` in `truenas-apps.json` declares the account below for
 [Pocket ID](services/pocket-id.md); `truenas-prep-app.sh pocket-id` provisions
 it during the [fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook).
 
-| Username            | UID  | Primary group       | Primary GID | Shared memberships | Services using the identity                         |
-| ------------------- | ---- | ------------------- | ----------- | ------------------ | --------------------------------------------------- |
-| `svc-app-pocket-id` | 3133 | `svc-app-pocket-id` | 3133        | None               | App, backup process, init `./data` ownership target |
+| Username | UID | Primary group | Primary GID | Shared memberships | Services using the identity |
+| - | - | - | - | - | - |
+| `svc-app-pocket-id` | 3133 | `svc-app-pocket-id` | 3133 | None | App, backup process, init `./data` ownership target |
 
 Registry key `pocket-id` sets `admin_group_member=false`; the helper must not
 add the administrator to the private service group. Init starts as root;
@@ -571,16 +661,16 @@ must remain. Do not reuse their UID or matching `svc-app-*` group GID for a new
 app. Values below come from the retired Compose definitions and service READMEs;
 Prowlarr and Spottarr were also recorded in `truenas-apps.json`.
 
-| Retired app | Username              | UID  | Primary group      | Primary GID | Shared memberships | Reserved matching app-group GID |
-| ----------- | --------------------- | ---- | ------------------ | ----------- | ------------------ | ------------------------------- |
-| Bazarr      | `svc-app-bazarr`      | 3111 | `media`            | 3200        | `media` (primary)  | 3111                            |
-| Lidarr      | `svc-app-lidarr`      | 3112 | `media`            | 3200        | `media` (primary)  | 3112                            |
-| Prowlarr    | `svc-app-prowlarr`    | 3113 | `svc-app-prowlarr` | 3113        | None               | 3113                            |
-| qBittorrent | `svc-app-qbittorrent` | 3114 | `media`            | 3200        | `media` (primary)  | 3114                            |
-| Radarr      | `svc-app-radarr`      | 3110 | `media`            | 3200        | `media` (primary)  | 3110                            |
-| SABnzbd     | `svc-app-sabnzbd`     | 3115 | `media`            | 3200        | `media` (primary)  | 3115                            |
-| Sonarr      | `svc-app-sonarr`      | 3116 | `media`            | 3200        | `media` (primary)  | 3116                            |
-| Spottarr    | `svc-app-spottarr`    | 3117 | `svc-app-spottarr` | 3117        | None               | 3117                            |
+| Retired app | Username | UID | Primary group | Primary GID | Shared memberships | Reserved matching app-group GID |
+| - | - | - | - | - | - | - |
+| Bazarr | `svc-app-bazarr` | 3111 | `media` | 3200 | `media` (primary) | 3111 |
+| Lidarr | `svc-app-lidarr` | 3112 | `media` | 3200 | `media` (primary) | 3112 |
+| Prowlarr | `svc-app-prowlarr` | 3113 | `svc-app-prowlarr` | 3113 | None | 3113 |
+| qBittorrent | `svc-app-qbittorrent` | 3114 | `media` | 3200 | `media` (primary) | 3114 |
+| Radarr | `svc-app-radarr` | 3110 | `media` | 3200 | `media` (primary) | 3110 |
+| SABnzbd | `svc-app-sabnzbd` | 3115 | `media` | 3200 | `media` (primary) | 3115 |
+| Sonarr | `svc-app-sonarr` | 3116 | `media` | 3200 | `media` (primary) | 3116 |
+| Spottarr | `svc-app-spottarr` | 3117 | `svc-app-spottarr` | 3117 | None | 3117 |
 
 The listed apps used their identities through `PUID`/`PGID`, except Spottarr,
 which used `user:`. Its retired `spottarr-chown` init used
@@ -594,6 +684,36 @@ shared-purpose memberships, not a fresh audit of the host.
 The shared `media` group remains necessary for active Plex, MeTube, and TubeSync.
 See [retirement and restoration](RETIRED-SERVICES.md#arr-stack-retirement).
 
+### Retained Alloy Account Reservation
+
+Grafana Alloy was retired in
+[#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765) and removed
+from `truenas-apps.json`. Its UID and matching `svc-app-*` group GID stay
+reserved: do not reuse them for a new app. #1766 documented removing the
+svlnas account with `destroy-app --purge --allow-protected alloy`. The helper
+no longer knows `alloy` after this retirement, so any leftover cleanup is
+manual. svlazext ran the app with the same identity.
+
+| Retired app | Username | UID | Primary group | Primary GID | Shared memberships | Reserved matching app-group GID |
+| - | - | - | - | - | - | - |
+| Alloy | `svc-app-alloy` | 3125 | `svc-app-alloy` | 3125 | None | 3125 |
+
+See [Grafana Alloy retirement](RETIRED-SERVICES.md#grafana-alloy).
+
+### Retained Open Archiver Account Reservation
+
+Open Archiver was retired on **2026-12-29**
+([#789](https://github.com/DevSecNinja/truenas-apps/issues/789)) and removed
+from `truenas-apps.json`. The repository docs never recorded provisioning it on
+svlnas. Its UID and matching `svc-app-*` group GID stay reserved: never reuse
+them for a new app.
+
+| Retired app | Username | UID | Primary group | Primary GID | Shared memberships | Reserved matching app-group GID |
+| - | - | - | - | - | - | - |
+| Open Archiver | `svc-app-open-archiver` | 3132 | `svc-app-open-archiver` | 3132 | None | 3132 |
+
+See [Open Archiver retirement](RETIRED-SERVICES.md#open-archiver).
+
 ### Stateless Browser Proxies
 
 changedetection.io and Karakeep each use a dedicated Canonical Squid
@@ -601,7 +721,7 @@ changedetection.io and Karakeep each use a dedicated Canonical Squid
 `services/shared/config/browser/squid.conf`. Both browser and proxy services
 are active by default in Compose, without profiles. Neither proxy needs a
 dataset, host service account, ownership init, new secret, or database backup.
-Each uses only `/tmp` scratch, a read-only root filesystem, dropped
+Each uses only `/tmp` and `/var/spool/squid` tmpfs scratch, a read-only root filesystem, dropped
 capabilities, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, and a 100-PID limit.
 
 Only each proxy joins its app's browser-egress bridge. Chrome is attached
@@ -662,14 +782,14 @@ See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egr
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, Pocket ID, TREK, and Warehouse use only their dedicated primary groups; they require no
+changedetection.io, Pocket ID, TREK, Vector, Victoria, vmagent, and Warehouse use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
-| GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
-| ---- | ------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------ |
-| 3200 | `media`             | Read/write access to media datasets; retain retired memberships separately | MeTube (UID 3107), Plex (UID 911), TubeSync (UID 3118) |
-| 3202 | `private-photos`    | Access to private photos (Immich upload dir)                               | Immich (UID 3106)                                      |
-| 3203 | `private-documents` | Access to private documents (reserved)                                     | —                                                      |
+| GID | Group | Purpose | Active services using as primary group |
+| - | - | - | - |
+| 3200 | `media` | Read/write access to media datasets; retain retired memberships separately | MeTube (UID 3107), Plex (UID 911), TubeSync (UID 3118) |
+| 3202 | `private-photos` | Access to private photos (Immich upload dir) | Immich (UID 3106) |
+| 3203 | `private-documents` | Access to private documents (reserved) | — |
 
 ### Plex Exception
 
@@ -693,11 +813,8 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **22 app stacks** using the existing dedicated
-account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
-`dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
-`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-export`, `unifi`,
-`warehouse`, and `wmbusmeters`.
+The `truenas-apps.json` registry lists every app stack that uses the existing
+dedicated account model.
 
 Registry declaration is not host provisioning or deployment approval.
 For a Pocket ID rebuild, use its
@@ -857,33 +974,33 @@ destroy-app [--dry-run] [--purge --accept-data-loss] [--recursive]
             [--allow-protected] <app>
 ```
 
-| Option                | Applies to | Effect                                                                           |
-| --------------------- | ---------- | -------------------------------------------------------------------------------- |
-| `--dry-run`           | Both       | Read-only: lists every item with its command; needs no TTY and takes no lock     |
-| `--purge`             | Purge      | Also deletes the Custom App, dataset, and account; requires `--accept-data-loss` |
-| `--accept-data-loss`  | Purge      | Acknowledges that the dataset is destroyed permanently                           |
-| `--recursive`         | Purge      | Also destroys child datasets and snapshots of the app dataset                    |
-| `--include-backups`   | Wipe       | Also wipes `./backups`                                                           |
-| `--remove-images`     | Both       | Removes images used only by this app's containers                                |
-| `--skip-backup-check` | Purge      | Skips the `*-db-backup` freshness check; allows a missing `compose.yaml`         |
-| `--allow-protected`   | Both       | Allows infrastructure apps (see Guardrails)                                      |
+| Option | Applies to | Effect |
+| - | - | - |
+| `--dry-run` | Both | Read-only: lists every item with its command; needs no TTY and takes no lock |
+| `--purge` | Purge | Also deletes the Custom App, dataset, and account; requires `--accept-data-loss` |
+| `--accept-data-loss` | Purge | Acknowledges that the dataset is destroyed permanently |
+| `--recursive` | Purge | Also destroys child datasets and snapshots of the app dataset |
+| `--include-backups` | Wipe | Also wipes `./backups` |
+| `--remove-images` | Both | Removes images used only by this app's containers |
+| `--skip-backup-check` | Purge | Skips the `*-db-backup` freshness check; allows a missing `compose.yaml` |
+| `--allow-protected` | Both | Allows infrastructure apps (see Guardrails) |
 
 Two modes exist. The default **wipe** keeps everything needed for
 `dccd-app <app>` to redeploy a fresh instance. **Purge** removes the app from
 the host entirely.
 
-| Item                                | Wipe (default)                | Purge                       |
-| ----------------------------------- | ----------------------------- | --------------------------- |
-| Stop and remove the compose project | Yes (`dccd.sh -R`)            | Yes (`dccd.sh -R`)          |
-| Kept ZFS safety snapshot            | Yes                           | No                          |
-| Contents of `./data`                | Wiped                         | Destroyed with dataset      |
-| Contents of `./backups`             | Only with `--include-backups` | Destroyed with dataset      |
-| `./config`                          | Kept                          | Destroyed with dataset      |
-| TrueNAS Custom App registration     | Kept                          | Deleted                     |
-| App dataset                         | Kept                          | Destroyed                   |
-| Admin auxiliary group membership    | Kept                          | Removed                     |
-| `svc-app-<app>` user and group      | Kept                          | Deleted                     |
-| Images                              | Only with `--remove-images`   | Only with `--remove-images` |
+| Item | Wipe (default) | Purge |
+| - | - | - |
+| Stop and remove the compose project | Yes (`dccd.sh -R`) | Yes (`dccd.sh -R`) |
+| Kept ZFS safety snapshot | Yes | No |
+| Contents of `./data` | Wiped | Destroyed with dataset |
+| Contents of `./backups` | Only with `--include-backups` | Destroyed with dataset |
+| `./config` | Kept | Destroyed with dataset |
+| TrueNAS Custom App registration | Kept | Deleted |
+| App dataset | Kept | Destroyed |
+| Admin auxiliary group membership | Kept | Removed |
+| `svc-app-<app>` user and group | Kept | Deleted |
+| Images | Only with `--remove-images` | Only with `--remove-images` |
 
 ```mermaid
 flowchart LR
@@ -900,15 +1017,15 @@ flowchart LR
 Purge takes no snapshot because it would be destroyed with the dataset. Each
 step runs only if the steps it depends on were confirmed and completed:
 
-| Step                          | Requires completed                     |
-| ----------------------------- | -------------------------------------- |
-| Snapshot                      | Containers                             |
-| `./data` and `./backups` wipe | Containers and snapshot                |
-| Custom App                    | Containers                             |
-| Dataset                       | Containers and Custom App              |
-| Admin membership              | Dataset                                |
-| User (account)                | Dataset and admin membership           |
-| Group                         | Dataset, admin membership, and account |
+| Step | Requires completed |
+| - | - |
+| Snapshot | Containers |
+| `./data` and `./backups` wipe | Containers and snapshot |
+| Custom App | Containers |
+| Dataset | Containers and Custom App |
+| Admin membership | Dataset |
+| User (account) | Dataset and admin membership |
+| Group | Dataset, admin membership, and account |
 
 A step whose requirement was declined or skipped is reported as skipped. A
 failed step stops the run with exit code 1; the summary table (step and
@@ -950,7 +1067,7 @@ The `./data` directory and the dataset stay in place.
 **Guardrails** (each refusal happens before any change):
 
 - Unknown app: not listed in `truenas-apps.json`.
-- Protected app (`traefik`, `adguard`, `alloy`, `gatus`, `pocket-id`, `_bootstrap`,
+- Protected app (`traefik`, `adguard`, `gatus`, `pocket-id`, `_bootstrap`,
     `shared`), unless `--allow-protected` is given. Wiping Pocket ID reopens the
     unauthenticated first-administrator setup on the next deploy, so pause
     scheduled deployments until the administrator is claimed (see the
@@ -998,11 +1115,11 @@ up to `DESTROY_WAIT_TIMEOUT` seconds before removing the containers.
 4. Declining an item skips the items that depend on it. Declining the container
     removal aborts the run. Closed input (EOF) fails closed.
 
-| Exit code | Meaning                                 |
-| --------- | --------------------------------------- |
-| `0`       | Done                                    |
-| `1`       | Refused or failed                       |
-| `2`       | Partially applied (declined items kept) |
+| Exit code | Meaning |
+| - | - |
+| `0` | Done |
+| `1` | Refused or failed |
+| `2` | Partially applied (declined items kept) |
 
 **Deployment coordination:** a live run holds the deployment lock from
 `scripts/lib/deployment-lock.sh` for its whole duration, so cron deployments
@@ -1017,10 +1134,10 @@ purge, use the [Brand-New Custom App Rollout](#brand-new-custom-app-rollout).
 
 Environment overrides:
 
-| Variable               | Default         | Purpose                               |
-| ---------------------- | --------------- | ------------------------------------- |
-| `TRUENAS_ADMIN_USER`   | `truenas_admin` | Administrative user in the app groups |
-| `DESTROY_WAIT_TIMEOUT` | `900`           | Seconds to wait for a running backup  |
+| Variable | Default | Purpose |
+| - | - | - |
+| `TRUENAS_ADMIN_USER` | `truenas_admin` | Administrative user in the app groups |
+| `DESTROY_WAIT_TIMEOUT` | `900` | Seconds to wait for a running backup |
 
 For a broken app that only needs a clean state, see
 [Reset a broken app to a clean state](TROUBLESHOOTING.md#reset-a-broken-app-to-a-clean-state).
@@ -1030,18 +1147,16 @@ For a broken app that only needs a clean state, see
 Use this sequence after merging a new registry-supported app. On `svlnas`, the
 aliases must already be sourced from `/mnt/vm-pool/apps/scripts/aliases.sh`.
 
-Registry enrollment is not production approval. For blocked candidates such
-as Open Archiver, first complete the
-[service-specific activation prerequisites](services/open-archiver.md#first-run-setup):
-per-image adoption and runtime clearance, a reviewed Compose pin of the
-approved current-source, published and digest-verified derivative, and the
-administrator-only Entra app-role assignment before Custom App creation.
+Registry enrollment is not production approval. For blocked candidates, first
+complete the service-specific activation prerequisites, such as per-image
+adoption and runtime clearance and a reviewed Compose pin of the approved
+image, before Custom App creation.
 No separate onboarding profile is required. Manual Custom App creation
 controls initial enrollment: TrueNAS-mode dccd skips a missing
 `/mnt/.ix-apps/app_configs/<app>/versions` directory. Generic/unscoped dccd
-outside TrueNAS mode and raw Compose do not have this guard; Open Archiver
-has no profile and all eight services are selected normally. Use the sourced
-TrueNAS aliases and sequence below, not generic discovery.
+outside TrueNAS mode and raw Compose do not have this guard and select every
+service without a profile. Use the sourced TrueNAS aliases and sequence below,
+not generic discovery.
 
 1. Pull the merged changes and decrypt SOPS files while limiting the first pass
     to the new app:
@@ -1131,11 +1246,11 @@ The git repo lives on the `vm-pool/apps` dataset. Because `dccd.sh` decrypts `se
 
 Create the `vm-pool/apps` dataset via the TrueNAS GUI with these properties:
 
-| Setting      | Value | Why                                                                                            |
-| ------------ | ----- | ---------------------------------------------------------------------------------------------- |
-| Compression  | `lz4` | Low CPU overhead; reduces snapshot size, replication transfer time, and Cloud Sync uploads     |
-| Enable Atime | Off   | Prevents a write on every read; no benefit for app data workloads                              |
-| ACL Type     | Off   | Plain Unix permissions; NFSv4 adds complexity with no benefit (same as `archive-pool/content`) |
+| Setting | Value | Why |
+| - | - | - |
+| Compression | `lz4` | Low CPU overhead; reduces snapshot size, replication transfer time, and Cloud Sync uploads |
+| Enable Atime | Off | Prevents a write on every read; no benefit for app data workloads |
+| ACL Type | Off | Plain Unix permissions; NFSv4 adds complexity with no benefit (same as `archive-pool/content`) |
 
 Verify compression is active: `zfs get compression vm-pool/apps` should return `lz4`. For the `archive-pool/content` dataset, `zstd` is configured instead — see [Dataset Layout](#dataset-layout).
 
@@ -1145,13 +1260,13 @@ Verify compression is active: `zfs get compression vm-pool/apps` should return `
 
 Configure the following Unix permissions on the `vm-pool/apps` dataset using the TrueNAS **Unix Permissions Editor**:
 
-| Setting | Value                    |
-| ------- | ------------------------ |
-| User    | `truenas_admin`          |
-| Group   | `truenas_admin`          |
-| User    | Read ✓ Write ✓ Execute ✓ |
-| Group   | Read ✓ Write ✓ Execute ✓ |
-| Other   | No permissions           |
+| Setting | Value |
+| - | - |
+| User | `truenas_admin` |
+| Group | `truenas_admin` |
+| User | Read ✓ Write ✓ Execute ✓ |
+| Group | Read ✓ Write ✓ Execute ✓ |
+| Other | No permissions |
 
 Enable both **Apply permissions recursively** and **Apply permissions to child datasets**. Child datasets are created as `root:root` regardless of the parent's permissions, so this must be done after all child datasets exist.
 
@@ -1165,7 +1280,7 @@ not by broad dataset-level permission resets:
 2. Keep tracked configuration owned by the deployment user and mount it
     read-only. If runtime changes are needed, seed a separate `./data` copy.
 3. Apply administrative group membership only when the registry requests it.
-    Private apps such as Open Archiver require elevated recovery access instead.
+    Private apps require elevated recovery access instead.
 
 ### AirTrail Dataset
 
@@ -1185,12 +1300,12 @@ The helper preserves the checked-out files and creates or verifies the
 `svc-app-airtrail` account (UID `3140`) and its matching primary group without
 administrative group membership (`admin_group_member: false`).
 
-| Path                        | Owner                                         | Purpose                                                                                                                     |
-| --------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `./data/db`                 | PostgreSQL image-internal user                | PostgreSQL 18 cluster (`/var/lib/postgresql`), created with `--data-checksums`                                              |
-| `./data/uploads`            | `3140:3140`, mode `u=rwX,g=rwX,o=`            | **Critical mutable file state**: airline icons (re-downloaded from upstream) and any custom uploads; small, not in the dump |
-| `./backups/db-backup`       | `3140:3140` through the named backup identity | ZSTD-compressed, GPG-encrypted PostgreSQL dumps with SHA1 sidecars; 48-hour retention                                       |
-| `./config/squid/squid.conf` | Deployment user (Git-tracked)                 | Egress allowlist, mounted read-only into `airtrail-egress-proxy`; never chowned by init                                     |
+| Path | Owner | Purpose |
+| - | - | - |
+| `./data/db` | PostgreSQL image-internal user | PostgreSQL 18 cluster (`/var/lib/postgresql`), created with `--data-checksums` |
+| `./data/uploads` | `3140:3140`, mode `u=rwX,g=rwX,o=` | **Critical mutable file state**: airline icons (re-downloaded from upstream) and any custom uploads; small, not in the dump |
+| `./backups/db-backup` | `3140:3140` through the named backup identity | ZSTD-compressed, GPG-encrypted PostgreSQL dumps with SHA1 sidecars; 48-hour retention |
+| `./config/squid/squid.conf` | Deployment user (Git-tracked) | Egress allowlist, mounted read-only into `airtrail-egress-proxy`; never chowned by init |
 
 `airtrail-init` chowns only `./data/uploads` to `3140:3140` and applies
 `u=rwX,g=rwX,o=`. Before that it refuses empty, `CHANGE_ME` or `GENERATE`
@@ -1202,7 +1317,7 @@ backup creates and checks image-local `airtrailbackup` (`3140:3140`) through
 [AirTrail backup and restore](BACKUP.md#airtrail-backup-and-restore).
 
 `airtrail-frontend` and `airtrail-backend` are owned by the AirTrail stack, not
-`_bootstrap`, and Traefik and Alloy reference them as external networks. They
+`_bootstrap`, and Traefik and vmagent reference them as external networks. They
 exist only after the Custom App starts. Storage-layer coverage is unverified
 until the dataset exists; after deployment, verify snapshots, replication and
 off-site recovery for the child dataset before claiming protection. See the
@@ -1223,8 +1338,8 @@ The helper preserves the checked-out files and creates or verifies the
 dedicated account and matching primary group without administrative group
 membership.
 
-| Path                    | Purpose                                                                                                  |
-| ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| Path | Purpose |
+| - | - |
 | `./data` → `/datastore` | **Critical mutable file state**: global/watch/tag JSON, `secret.txt`, history snapshots, and screenshots |
 
 There is no SQLite or other formal database, database-backup sidecar, or
@@ -1240,13 +1355,13 @@ permissions or granting shared-group access.
 
 #### Static Browser Subnet Reservation
 
-| Reservation                | Value                                             |
-| -------------------------- | ------------------------------------------------- |
-| Internal IPv4-only network | `changedetection-browser`                         |
-| Subnet                     | `172.30.100.16/29`                                |
-| Dynamic allocation range   | `172.30.100.16/30`                                |
-| Chrome static address      | `172.30.100.22`                                   |
-| CDP endpoint               | `PLAYWRIGHT_DRIVER_URL=http://172.30.100.22:9222` |
+| Reservation | Value |
+| - | - |
+| Internal IPv4-only network | `changedetection-browser` |
+| Subnet | `172.30.100.16/29` |
+| Dynamic allocation range | `172.30.100.16/30` |
+| Chrome static address | `172.30.100.22` |
+| CDP endpoint | `PLAYWRIGHT_DRIVER_URL=http://172.30.100.22:9222` |
 
 Reserve this subnet against overlap with Docker, LAN, and VPN networks.
 Chrome's address is outside the dynamic allocation range. If relocating the
@@ -1262,16 +1377,16 @@ no published ports or frontend membership. See the
 Create `vm-pool/apps/services/dawarich` as a child dataset. It contains the
 Compose definition and encrypted secrets alongside all Dawarich runtime data:
 
-| Path                  | Purpose                                                                               |
-| --------------------- | ------------------------------------------------------------------------------------- |
-| `./data/app-tmp`      | Rails application temporary paths, including PID, cache, socket, and home directories |
-| `./data/db`           | PostGIS database                                                                      |
-| `./data/public`       | Generated public assets                                                               |
-| `./data/redis`        | Redis persistence                                                                     |
-| `./data/sidekiq-tmp`  | Sidekiq worker cache and home directories                                             |
-| `./data/storage`      | Dawarich application storage                                                          |
-| `./data/watched`      | Watched GPS import directory                                                          |
-| `./backups/db-backup` | ZSTD-compressed, GPG-encrypted PostgreSQL backups with SHA1 sidecars                  |
+| Path | Purpose |
+| - | - |
+| `./data/app-tmp` | Rails application temporary paths, including PID, cache, socket, and home directories |
+| `./data/db` | PostGIS database |
+| `./data/public` | Generated public assets |
+| `./data/redis` | Redis persistence |
+| `./data/sidekiq-tmp` | Sidekiq worker cache and home directories |
+| `./data/storage` | Dawarich application storage |
+| `./data/watched` | Watched GPS import directory |
+| `./backups/db-backup` | ZSTD-compressed, GPG-encrypted PostgreSQL backups with SHA1 sidecars |
 
 Before the first deployment:
 
@@ -1301,7 +1416,7 @@ decrypted value is empty or `CHANGE_ME`. PostGIS and Redis depend on successful
 init completion, so a placeholder database password cannot initialize PostGIS.
 
 The internal `dawarich-backend` network is owned by `_bootstrap` and referenced
-as external by both Alloy and Dawarich. A full `dccd.sh` deployment processes
+as external by both vmagent and Dawarich. A full `dccd.sh` deployment processes
 `_bootstrap` first, so the network exists before either consumer on a fresh
 host. Redis and the database backup container remain backend-only. The backup
 container sets `ENABLE_NOTIFICATIONS=FALSE` and does not join
@@ -1406,11 +1521,11 @@ or DNS changes are involved. See
 `vm-pool/apps/services/karakeep` is the child dataset containing the
 Compose definition and encrypted secrets alongside Karakeep's persistent data:
 
-| Path                  | Purpose                                                          |
-| --------------------- | ---------------------------------------------------------------- |
+| Path | Purpose |
+| - | - |
 | `./backups/db-backup` | ZSTD-compressed, GPG-encrypted SQLite backups with SHA1 sidecars |
-| `./data/karakeep`     | SQLite database and saved assets                                 |
-| `./data/meilisearch`  | Regeneratable Meilisearch full-text search index                 |
+| `./data/karakeep` | SQLite database and saved assets |
+| `./data/meilisearch` | Regeneratable Meilisearch full-text search index |
 
 Before the first deployment:
 
@@ -1443,61 +1558,6 @@ ownership, so host output remains exactly `./backups/db-backup`. ZFS snapshots,
 replication, and off-site sync protect the full child dataset, including saved
 assets and the regeneratable search index that are outside the SQLite backup.
 
-### Open Archiver Dataset
-
-Registry key `open-archiver` provisions
-`vm-pool/apps/services/open-archiver` while preserving the checkout.
-**This is a blocked candidate, not an approved deployment.** All eight image
-inputs remain unapproved in the
-[dated review](https://github.com/DevSecNinja/truenas-apps/issues/789#issuecomment-5859558979);
-record clearance before activation. Shared Traefik intentionally omits the
-candidate's frontend attachment and external network declaration until the
-app network exists. All eight services, including init, migration, and backup,
-have no Compose profile and are selected normally. Manual Custom App creation
-controls initial TrueNAS enrollment; only TrueNAS-mode dccd skips a missing
-app config directory. Generic/unscoped dccd outside TrueNAS mode and raw
-Compose do not have that guard.
-Use the [service-specific first-run procedure](services/open-archiver.md#first-run-setup),
-which preserves the canonical `dccd-app open-archiver`, preparation, Custom
-App, then `dccd-all` sequence. It requires image/runtime clearance and the
-approved current-source image pin, with the tracked Traefik network entries
-added through normal review after the Custom App creates its network.
-Before Custom App creation or route exposure, configure the enabled
-`open-archiver-access` Users/Groups role in the Entra registration selected by
-`${AZURE_CLIENT_ID}` and assign only the bootstrap administrator in the
-corresponding Enterprise application. Do not restrict the shared portal or
-improvise network configuration outside Git. Host provisioning and real
-Entra checks remain pending; earlier synthetic recovery is not risk acceptance.
-
-| Path                  | Classification and protection                                                                                          |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `./backups/db-backup` | GPG-encrypted, ZSTD-compressed PostgreSQL and Valkey dumps with SHA1 sidecars; 48-hour local retention                 |
-| `./data/archive`      | Critical encrypted email/attachment files; requires independent storage-layer backup matching database state           |
-| `./data/meilisearch`  | Rebuildable full-text index containing sensitive searchable plaintext                                                  |
-| `./data/postgres`     | PostgreSQL metadata, users, and encrypted source credentials; separate logical dump                                    |
-| `./data/scratch`      | Regeneratable imports/temp files that may contain sensitive plaintext or in-flight work; drain and stop before cleanup |
-| `./data/valkey`       | Persisted queue and transient MFA state; AOF plus RDB, also backed up through Redis protocol                           |
-
-With `OPEN_ARCHIVER_REPAIR_PERMISSIONS=false` explicitly set, routine
-`open-archiver-init` uses `umask 077` and pre-owns only the archive, scratch,
-and search directory roots for the dedicated app identity, and database/queue
-directory roots for their Compose identities. It applies `u=rwX,g=,o=` to
-those five directories and mode `0700` to `./data`, without recursive
-traversal. Restored descendants require an explicit
-`OPEN_ARCHIVER_REPAIR_PERMISSIONS=true` recovery run with all writers stopped
-and the prior state preserved; an ordinary deployment does not repair them.
-The SQL initialization hook is mounted read-only from `./config`; no tracked
-config is modified. The backup image manages its output ownership separately.
-
-The child dataset belongs under the existing recursive vm-pool snapshots,
-replication, and encrypted off-site Task A. Verify actual child snapshots,
-replicas, exclusions, and off-site recovery before claiming coverage.
-Database dumps do not include archive files or form a full-archive atomic
-backup. Follow [Restore Open Archiver](BACKUP.md#restore-open-archiver) for a
-quiesced checkpoint, matching queue recovery, and preservation of the original
-encryption keys. Do not export these private paths through shared media or SMB
-datasets.
-
 ### TREK Storage
 
 Registry key `trek` declares `vm-pool/apps/services/trek`, listed in the
@@ -1505,12 +1565,12 @@ setup dataset list; `truenas-prep-app.sh trek` creates it during the
 [post-merge deployment](services/trek.md#post-merge-deployment). Storage-layer
 backup coverage still needs verification after deployment.
 
-| Path                  | Role                                                                                                                                                                                            |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Path | Role |
+| - | - |
 | `./backups/db-backup` | GPG/ZSTD binary SQLite and SHA1 sidecars; deployment-triggered, 48-hour retention; `5.1.4` synthetic live-WAL backup, full recovery, and retention verified 2026-11-21, not production coverage |
-| `./config`            | Read-only Git-tracked backup wrapper; never chowned by init                                                                                                                                     |
-| `./data/app`          | SQLite `travel.db`, WAL/SHM, and persisted encryption/JWT key material                                                                                                                          |
-| `./data/uploads`      | Private travel documents, separate from the database dump                                                                                                                                       |
+| `./config` | Read-only Git-tracked backup wrapper; never chowned by init |
+| `./data/app` | SQLite `travel.db`, WAL/SHM, and persisted encryption/JWT key material |
+| `./data/uploads` | Private travel documents, separate from the database dump |
 
 `trek-init` recursively assigns both data children to the
 [dedicated identity](#trek-identity), applies `u=rwX,g=,o=`, and
@@ -1541,15 +1601,15 @@ Registry key `trek-export` declares the account below (`account_id: 3137`,
 dataset. Host provisioning is pending the
 [exporter rollout](services/trek-export.md#rollout).
 
-| Username              | UID  | Primary group         | Primary GID | Shared memberships | Services using the identity                        |
-| --------------------- | ---- | --------------------- | ----------- | ------------------ | -------------------------------------------------- |
-| `svc-app-trek-export` | 3137 | `svc-app-trek-export` | 3137        | None               | `trek-export`; `trek-export-init` ownership target |
+| Username | UID | Primary group | Primary GID | Shared memberships | Services using the identity |
+| - | - | - | - | - | - |
+| `svc-app-trek-export` | 3137 | `svc-app-trek-export` | 3137 | None | `trek-export`; `trek-export-init` ownership target |
 
-| Path            | Role                                                                         |
-| --------------- | ---------------------------------------------------------------------------- |
-| `./config`      | Git-tracked exporter script, mounted read-only; never chowned by init        |
+| Path | Role |
+| - | - |
+| `./config` | Git-tracked exporter script, mounted read-only; never chowned by init |
 | `./data/export` | Organized trip export; `_deleted/` holds tombstones of trips deleted in TREK |
-| `./data/state`  | `manifest.json` and `last-run.json`                                          |
+| `./data/state` | `manifest.json` and `last-run.json` |
 
 `trek-export-init` creates both data children owned by `3137:3137` with mode
 `0700`. Provision the account and dataset before creating the Custom App:
@@ -1571,11 +1631,11 @@ account/group and dataset during the
 [fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook).
 No shared-purpose group or SMB access is needed.
 
-| Path                  | Classification and protection                                                                                                                                             |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `./backups/db-backup` | Sensitive GPG-encrypted, ZSTD-compressed SQLite snapshots and SHA1 sidecars; 48-hour local retention under the bounded backup exception                                   |
-| `./config`            | Tracked backup verifier mounted read-only; never an ownership-repair target                                                                                               |
-| `./data`              | Irreplaceable SQLite identity state, database-backed uploads and encrypted signing/session keys; init changes only this root to the declared app identity and mode `0700` |
+| Path | Classification and protection |
+| - | - |
+| `./backups/db-backup` | Sensitive GPG-encrypted, ZSTD-compressed SQLite snapshots and SHA1 sidecars; 48-hour local retention under the bounded backup exception |
+| `./config` | Tracked backup verifier mounted read-only; never an ownership-repair target |
+| `./data` | Irreplaceable SQLite identity state, database-backed uploads and encrypted signing/session keys; init changes only this root to the declared app identity and mode `0700` |
 
 Routine init does not repair descendants. Follow the
 [bounded restore procedure](BACKUP.md#pocket-id-coverage-and-restore)
@@ -1583,66 +1643,126 @@ with the original `ENCRYPTION_KEY` and independent `DB_ENC_PASSPHRASE` recovery.
 Verify child snapshots, replication, off-site inclusion and recovery before
 claiming storage-layer coverage; a production restore has not been exercised.
 
-### Wallos Dataset
-
-**Nothing is provisioned yet (2026-12-20).** Registry key `wallos` declares
-the child dataset `vm-pool/apps/services/wallos`, listed in the setup dataset
-list. The image is a candidate until the owner approves its proposed
-exceptions (see [adoption status](services/wallos.md#adoption-status-2026-12-20)).
-Do not create the dataset until the pull request merges. Then the
-[after-merge rollout](services/wallos.md#after-merge) provisions it with:
-
-```sh
-cd /mnt/vm-pool/apps
-sudo bash scripts/truenas-prep-app.sh wallos
-```
-
-The helper preserves the checked-out files and creates or verifies the
-`svc-app-wallos` account (UID `3145`) and its matching primary group without
-administrative group membership (`admin_group_member: false`).
-
-| Path                        | Owner                                         | Purpose                                                                                                      |
-| --------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `./data/db`                 | `3145:3145`, mode `u=rwX,g=rwX,o=`            | SQLite `wallos.db` and `setup_token.db`; `wallos.db` is dumped by `wallos-db-backup`                         |
-| `./data/logos`              | `3145:3145`, mode `u=rwX,g=rwX,o=`            | **Critical mutable file state**: subscription logos, payment icons and avatars (`avatars/`); not in the dump |
-| `./backups/db-backup`       | `3145:3145` through the named backup identity | ZSTD-compressed, GPG-encrypted SQLite dumps with SHA1 sidecars, file mode `600`; 48-hour retention           |
-| `./config/wallos`           | Deployment user (Git-tracked)                 | `start.sh`, `nginx.conf` and `php-fpm.conf`, mounted read-only into `wallos`; never chowned by init          |
-| `./config/squid/squid.conf` | Deployment user (Git-tracked)                 | Egress allowlist, mounted read-only into `wallos-egress-proxy`; never chowned by init                        |
-
-`wallos-init` refuses empty, `CHANGE_ME` or `GENERATE` secrets, then creates
-`./data/db` and `./data/logos/avatars`, chowns `./data/db` and `./data/logos`
-recursively to `3145:3145`, and applies `u=rwX,g=rwX,o=`. The app writes
-nothing else to the dataset: PHP sessions, uploads, nginx temp files and
-restore staging live on tmpfs. The nfrastack `4.9.2` backup creates and checks
-image-local `wallosbackup` (`3145:3145`) through
-`DBBACKUP_USER`/`DBBACKUP_GROUP`; see
-[Wallos backup and restore](BACKUP.md#wallos-backup-and-restore).
-
-`wallos-frontend` is owned by the Wallos stack, not `_bootstrap`, and Traefik
-references it as an external network. It exists only after the Custom App
-starts. Storage-layer coverage is unverified until the dataset exists; after
-deployment, verify snapshots, replication and off-site recovery for the child
-dataset before claiming protection. See the
-[network and access model](ARCHITECTURE.md#wallos-network-and-access-model).
-
 ### Warehouse Storage
 
 Registry key `warehouse` declares `vm-pool/apps/services/warehouse`, listed in
 the setup dataset list; `truenas-prep-app.sh warehouse` creates it during the
 [rollout after merge](services/warehouse.md#rollout-after-merge). No
-shared-purpose group or SMB access is needed.
+shared-purpose group is needed.
 
-| Path                                     | Classification and protection                                                                                         |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `./backups/db-backup`                    | GPG-encrypted, ZSTD-compressed `pg_dump` output with SHA1 sidecars; deployment-triggered, 48-hour retention           |
-| `./config/initdb/10-warehouse-roles.sql` | Git-tracked role bootstrap mounted read-only; never chowned                                                           |
-| `./data/postgres`                        | PostgreSQL data directory and source of truth for history; owned by `70:70`, mode `0700`, created by `warehouse-init` |
+| Path | Classification and protection |
+| - | - |
+| `./backups/db-backup` | GPG-encrypted, ZSTD-compressed `pg_dump` output with SHA1 sidecars; deployment-triggered, 48-hour retention |
+| `./config/initdb/10-warehouse-roles.sql` | Git-tracked role bootstrap mounted read-only; never chowned |
+| `./config/loader` | Git-tracked loader script, SQL, and source definitions mounted read-only; never chowned |
+| `./data/postgres` | PostgreSQL data directory and source of truth for history; owned by `70:70`, mode `0700`, created by `warehouse-init` |
 
 `warehouse-init` creates only `./data/postgres` and sets `./data` and
 `./data/postgres` to mode `0700`; it does not recurse into existing data. The
 backup image manages its output ownership separately. Storage-layer backup
 coverage of the child dataset still needs verification after deployment. See
 [Restore Warehouse](BACKUP.md#restore-warehouse).
+
+#### Warehouse Inbox
+
+Export files reach `warehouse-load` through the SMB share `warehouse-inbox`,
+backed by its own dataset `vm-pool/warehouse-inbox` at
+`/mnt/vm-pool/warehouse-inbox`. The apps tree is `0770 truenas_admin`, and SMB
+clients must traverse every parent directory, so a share under `vm-pool/apps`
+would loosen the permissions that protect decrypted `.env` files. Docker
+resolves the bind mount as the root daemon, so the container needs no
+traversal rights on the parents.
+
+| Setting | Value |
+| - | - |
+| Dataset | SMB preset, NFSv4 ACL, Restricted mode, Exec off, case-insensitive; encryption verified or enabled |
+| Dataset ACL | `truenas_admin` Full Control; personal SMB user Modify; `svc-app-warehouse` Read; all inherited |
+| Share | `warehouse-inbox`, Default Share, guest off; share ACL CHANGE for the personal user only; LAN or VPN |
+| Loader mount | `/inbox`, read-only, `create_host_path: false`; a missing dataset fails the deployment |
+| Intake | Regular files matching the source glob (`*.json` for all loader sources), up to 32 MiB; symbolic links rejected; temporary names skipped; files newer than 30 s deferred |
+
+The dataset is not provisioned by `truenas-prep-app.sh`; the owner creates it
+before the first full deployment. Follow
+[Inbox Share](services/warehouse.md#inbox-share) for the steps, access checks,
+and [copy rules](services/warehouse.md#copy-exports). Inbox files are critical
+only until loaded; snapshot coverage of the new dataset is not verified.
+
+### Vector Dataset
+
+Registry key `vector` declares the account below (`account_id: 3146`,
+`admin_group_member: false`) and the `vm-pool/apps/services/vector` dataset.
+The [rollout after merge](services/vector.md#rollout-after-merge) provisions
+them with `truenas-prep-app.sh vector`. No shared-purpose group or SMB access is
+needed.
+
+| Username | UID | Primary group | Primary GID | Shared memberships | Services using the identity |
+| - | - | - | - | - | - |
+| `svc-app-vector` | 3146 | `svc-app-vector` | 3146 | None | `vector`, `vector-journal`, `vector-syslog`; `vector-init` ownership target |
+
+`vector-journal` also gets the supplementary group `102` (`systemd-journal`
+on svlnas) through `group_add`, so it can read the host journal files, which
+are mode `0640` `root:systemd-journal`. This is a host group added at
+container level, not a shared-purpose group or an account membership. Check
+the GID with `getent group systemd-journal` if svlnas is rebuilt.
+
+| Path | Classification and protection |
+| - | - |
+| `./config` | Git-tracked pipeline config (`vector.yaml`, `journal.yaml`, `syslog.yaml`), mounted read-only; never chowned |
+| `./data/vector` | Sink disk buffer only; no docker_logs checkpoints (regeneratable cache); owned by `3146:3146`, created by `vector-init` |
+| `./data/vector-journal` | journald cursor checkpoint plus sink disk buffer for `vector-journal` (regeneratable cache); owned by `3146:3146`, created by `vector-init` |
+| `./data/vector-syslog` | Sink disk buffer only for `vector-syslog` (regeneratable cache); owned by `3146:3146`, created by `vector-init` |
+
+`vector-docker-proxy` runs as root by design and mounts only the Docker socket,
+read-only. `vector-journal` mounts `/var/log/journal` and `/etc/machine-id`
+read-only and has no Docker socket. `vector-syslog` mounts only `./config` and
+`./data/vector-syslog` and publishes `127.0.0.1:5514/tcp` on loopback only.
+There is no database and no `db-backup`
+sidecar; see the
+[Vector persistent state](services/vector.md#persistent-state).
+
+### Victoria Dataset
+
+Registry key `victoria` declares the account below (`account_id: 3142`,
+`admin_group_member: false`) and the `vm-pool/apps/services/victoria` dataset.
+The [rollout after merge](services/victoria.md#rollout-after-merge) provisions
+them with `truenas-prep-app.sh victoria`. No shared-purpose group or SMB access is
+needed.
+
+| Username | UID | Primary group | Primary GID | Shared memberships | Services using the identity |
+| - | - | - | - | - | - |
+| `svc-app-victoria` | 3142 | `svc-app-victoria` | 3142 | None | `victoria-metrics`, `victoria-logs`; `victoria-init` ownership target |
+
+| Path | Classification and protection |
+| - | - |
+| `./data/logs` | VictoriaLogs storage (database); owned by `3142:3142`, created by `victoria-init` |
+| `./data/metrics` | VictoriaMetrics TSDB (database); owned by `3142:3142`, created by `victoria-init` |
+
+There is no `db-backup` sidecar. The approved exception (owner, 2026-12-20) relies on the vm-pool
+snapshot, replication and off-site layers; see the
+[Victoria backup](services/victoria.md#backup). Storage-layer coverage of the
+child dataset still needs verification after deployment.
+
+### vmagent Dataset
+
+Registry key `vmagent` declares the account below (`account_id: 3149`,
+`admin_group_member: false`) and the `vm-pool/apps/services/vmagent` dataset.
+The [first-run rollout](services/vmagent.md#first-run-rollout) provisions
+them with `truenas-prep-app.sh vmagent`. No shared-purpose group or SMB access
+is needed.
+
+| Username | UID | Primary group | Primary GID | Shared memberships | Services using the identity |
+| - | - | - | - | - | - |
+| `svc-app-vmagent` | 3149 | `svc-app-vmagent` | 3149 | None | `vmagent`, `node-exporter`; `vmagent-init` ownership target |
+
+| Path | Classification and protection |
+| - | - |
+| `./config` | Git-tracked scrape config (`scrape.yml`), mounted read-only; never chowned |
+| `./data/vmagent` | vmagent's remote-write queue (regeneratable cache); owned by `3149:3149`, created by `vmagent-init` |
+
+`node-exporter` mounts the host `/`, `/proc` and `/sys` read-only and writes
+nothing. There is no database and no `db-backup` sidecar; see the
+[vmagent persistent state](services/vmagent.md#persistent-state). Storage-layer
+coverage of the child dataset still needs verification after deployment.
 
 ## Media Access
 
@@ -1727,13 +1847,13 @@ On the TrueNAS host, create or confirm:
 
 Create the `archive-pool/content` dataset via the TrueNAS GUI as a **Dataset** (not a zvol) with the following settings:
 
-| Setting      | Value   | Why                                                                                       |
-| ------------ | ------- | ----------------------------------------------------------------------------------------- |
-| ACL Type     | Off     | Plain Unix permissions; NFSv4 adds complexity with no benefit                             |
-| ACL Mode     | Discard | Ensures `chmod` works cleanly without ACL interference                                    |
-| Compression  | `zstd`  | Free compression on metadata and small files; video/audio files are already compressed    |
-| Enable Atime | Off     | Prevents a write on every read; useless for media workloads                               |
-| Exec         | Off     | No binaries run from this path; init containers use their own image layer, not this mount |
+| Setting | Value | Why |
+| - | - | - |
+| ACL Type | Off | Plain Unix permissions; NFSv4 adds complexity with no benefit |
+| ACL Mode | Discard | Ensures `chmod` works cleanly without ACL interference |
+| Compression | `zstd` | Free compression on metadata and small files; video/audio files are already compressed |
+| Enable Atime | Off | Prevents a write on every read; useless for media workloads |
+| Exec | Off | No binaries run from this path; init containers use their own image layer, not this mount |
 
 Do **not** create child datasets beneath it — everything under `content/` must be plain directories on the same filesystem for hardlinks and atomic moves to work.
 
@@ -1774,11 +1894,11 @@ volumes:
 
 ### Service Summary
 
-| Service  | UID               | Primary group  | Media mount | UMASK |
-| -------- | ----------------- | -------------- | ----------- | ----- |
-| MeTube   | 3107              | 3200 (`media`) | read-write  | `002` |
-| Plex     | 911 (image-fixed) | 3200 (`media`) | `:ro`       | —     |
-| TubeSync | 3118              | 3200 (`media`) | read-write  | —     |
+| Service | UID | Primary group | Media mount | UMASK |
+| - | - | - | - | - |
+| MeTube | 3107 | 3200 (`media`) | read-write | `002` |
+| Plex | 911 (image-fixed) | 3200 (`media`) | `:ro` | — |
+| TubeSync | 3118 | 3200 (`media`) | read-write | — |
 
 Retired media writers are listed separately under
 [Retained Arr Account Reservations](#retained-arr-account-reservations);
@@ -1800,10 +1920,10 @@ Access isolation is enforced at two layers:
 
 Each private data category has its own group. Services only receive the group for their specific category:
 
-| GID  | Group               | Subdirectory                              | Service           |
-| ---- | ------------------- | ----------------------------------------- | ----------------- |
-| 3202 | `private-photos`    | `/mnt/archive-pool/private/photos/immich` | Immich (UID 3106) |
-| 3203 | `private-documents` | `/mnt/archive-pool/private/documents/...` | Reserved          |
+| GID | Group | Subdirectory | Service |
+| - | - | - | - |
+| 3202 | `private-photos` | `/mnt/archive-pool/private/photos/immich` | Immich (UID 3106) |
+| 3203 | `private-documents` | `/mnt/archive-pool/private/documents/...` | Reserved |
 
 `truenas_admin` is added as an auxiliary group member of each group, granting admin access to each category's subdirectory after the init container sets ownership.
 
@@ -1816,13 +1936,13 @@ On the TrueNAS host, create or confirm:
 
 On the parent private dataset (`/mnt/archive-pool/private`), using the TrueNAS **Unix Permissions Editor**:
 
-| Setting | Value                    |
-| ------- | ------------------------ |
-| User    | `truenas_admin`          |
-| Group   | `truenas_admin`          |
-| User    | Read ✓ Write ✓ Execute ✓ |
-| Group   | Read ✓ Write ✓ Execute ✓ |
-| Other   | No permissions           |
+| Setting | Value |
+| - | - |
+| User | `truenas_admin` |
+| Group | `truenas_admin` |
+| User | Read ✓ Write ✓ Execute ✓ |
+| Group | Read ✓ Write ✓ Execute ✓ |
+| Other | No permissions |
 
 No NFSv4 ACLs are needed on the parent dataset. Subdirectory permissions are managed entirely by init containers.
 
@@ -1912,24 +2032,24 @@ In **Datasets → archive-pool → Add Dataset**, create `archives` with the **S
 UI labels vary by TrueNAS version; see the official
 [dataset guide](https://www.truenas.com/docs/scale/datasets/managingdatasets/).
 
-| Setting                      | Recommended value                                                             |
-| ---------------------------- | ----------------------------------------------------------------------------- |
-| Dataset name / mount path    | `archive-pool/archives` / `/mnt/archive-pool/archives`                        |
+| Setting | Recommended value |
+| - | - |
+| Dataset name / mount path | `archive-pool/archives` / `/mnt/archive-pool/archives` |
 | Preset / ACL Type / ACL Mode | SMB / NFSv4 / Restricted; set explicitly unless inherited values are verified |
-| Sync                         | Standard                                                                      |
-| Compression                  | LZ4                                                                           |
-| Enable Atime / Deduplication | Off / Off                                                                     |
-| Case Sensitivity             | Insensitive; immutable after creation                                         |
-| Checksum                     | On                                                                            |
-| Read-only                    | Off, to permit SMB uploads                                                    |
-| Exec                         | Off; prevents host-side execution, not execution on SMB clients               |
-| Snapshot Directory           | Default / Invisible; hides `.zfs` from listings, does not schedule snapshots  |
-| Snapdev                      | Hidden; applies to zvol snapshots, not this filesystem dataset                |
-| Copies                       | 1 data copy per block; independent of the pool's mirror redundancy            |
-| Record Size                  | 128 KiB; no archive-specific tuning needed                                    |
-| Special Small Block Size     | 0                                                                             |
-| Quota                        | Optional, sized to the actual collection and available pool capacity          |
-| Encryption                   | Enable at creation, or inherit only after verifying parent encryption         |
+| Sync | Standard |
+| Compression | LZ4 |
+| Enable Atime / Deduplication | Off / Off |
+| Case Sensitivity | Insensitive; immutable after creation |
+| Checksum | On |
+| Read-only | Off, to permit SMB uploads |
+| Exec | Off; prevents host-side execution, not execution on SMB clients |
+| Snapshot Directory | Default / Invisible; hides `.zfs` from listings, does not schedule snapshots |
+| Snapdev | Hidden; applies to zvol snapshots, not this filesystem dataset |
+| Copies | 1 data copy per block; independent of the pool's mirror redundancy |
+| Record Size | 128 KiB; no archive-specific tuning needed |
+| Special Small Block Size | 0 |
+| Quota | Optional, sized to the actual collection and available pool capacity |
+| Encryption | Enable at creation, or inherit only after verifying parent encryption |
 
 These are recommended settings, not a verified inventory. **Inherit** follows the parent's
 value; verify the effective value or set the property on `archive-pool/archives` explicitly.
@@ -2027,18 +2147,20 @@ The `servers.yaml` file maps servers to the apps they should deploy. Schema is v
 ```yaml
 servers:
   svlazext:
-    description: "Azure VM — DNS (AdGuard + Unbound), edge routing, and telemetry collection"
+    description: "Azure VM — DNS (AdGuard + Unbound), Cloudflare Tunnel, and public app backends"
     age_public_key: "age1..."
     apps:
       - adguard
-      - alloy
       # - cloudflared  # Temporarily disabled — no services to tunnel after hadiscover retirement
       - traefik
       - traefik-forward-auth
 ```
 
-The retained cloud server definition includes DNS filtering (AdGuard + Unbound),
-telemetry collection (Alloy), and Traefik with forward-auth. The Azure VM is
+The retained cloud server definition includes DNS filtering (AdGuard + Unbound)
+and Traefik with forward-auth. It has no telemetry collector: Alloy was retired
+in [#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765), and
+[#1768](https://github.com/DevSecNinja/truenas-apps/issues/1768) tracks a local Victoria stack with Vector and vmagent for when
+the VM returns. The Azure VM is
 currently unavailable after its credits were exhausted: these files are retained
 deployment definitions, **not a working DNS backup**.
 The Cloudflare Tunnel agent (`cloudflared`) remains commented out until a new
@@ -2067,7 +2189,8 @@ The `-S` flag:
 - Only decrypts `secret.sops.env` files for those apps (not all apps)
 - Only deploys compose stacks for those apps
 - Auto-detects server-specific compose overrides (`compose.<server>.yaml`)
-- Is mutually exclusive with `-a` (single app filter) and `-t` (TrueNAS mode)
+- Can be combined with `-a` (repeatable, or a comma list) to deploy only some of the server's apps; every requested app must be assigned to the server
+- Is mutually exclusive with `-t` (TrueNAS mode)
 - Requires `yq` on `PATH`
 
 ### Compose Overrides
@@ -2087,6 +2210,34 @@ When `dccd.sh -S <server>` detects a matching override file, it automatically ap
 **Example**: Traefik on svlnas joins 25+ app frontend networks, but Traefik on svlazext only needs `adguard-frontend`. The override at `services/traefik/compose.svlazext.yaml` replaces the network list and adjusts labels.
 
 Shared config (traefik.yml, rules/, TLS options) is reused via the same volume mounts — no config duplication.
+
+### Removed Services Within an App
+
+For every app except the one-shot `_bootstrap` app, in every mode (`-t`, `-S` or the default), `dccd.sh` deploys through `compose_up_wait_tolerant`, which runs `docker compose up` with `--remove-orphans`. When a service is deleted from an app's Compose file, the next run that deploys the app stops and removes that service's container. Each removal is logged as a warning on stderr: `<app>: removed container <name> (its service was deleted from the Compose file or scaled down)`. Compose prints the same line when a lower `deploy.replicas` removes a replica, so the message names both causes.
+
+- **Scope.** Only the app's own Compose project is affected (`ix-<app>` on TrueNAS, `<app>` elsewhere). Compose keeps containers of services that a profile disables and of one-shot services that have exited (init containers, backup sidecars), because both are still defined in the file. `tests/dccd/e2e/remove_orphans_real.bats` covers this against real Docker Compose.
+- **Graceful mode.** In the default and `-S` modes, `-g` only runs `up` for an app whose dry run shows a recreate, so the container is removed the next time that app changes or on the next non-graceful run (`dccd-all` and cron are non-graceful). TrueNAS mode (`-t`) has no dry-run gate, so it removes the container whenever it deploys the app, also with `-g`.
+- **Whole apps.** Removing an entire `services/<app>/` directory is handled by the auto-cleanup described in [Retiring an App](#retiring-an-app), which tears down the whole project.
+
+### Local Build Cleanup
+
+A service with `build:` instead of a pinned `image:` is built on the host by `docker compose up --build`. Every rebuild leaves the previous image behind untagged, a service that switches to a pinned image leaves its last build behind, and the BuildKit cache grows with each build. After every run that deploys, in every mode (`-t`, `-S` or the default), `dccd.sh` runs `cleanup_local_builds`:
+
+1. **Images.** It lists images carrying the `com.docker.compose.project` label, which Compose sets, with `com.docker.compose.service`, on every image it builds; pulled images do not carry it. It keeps only images whose project is one dccd deploys: `ix-<app>` on TrueNAS or `<app>` elsewhere, for each `services/<app>/` directory, plus projects torn down earlier in the same run. It skips any image that a container, running or stopped, was created from. It removes the rest with `docker image rm` by tag, or by ID when untagged, without `--force`, so Docker itself refuses an image still in use. Each removal is logged as `Removed unused local build <tag> (<id>) of <project>/<service>`.
+2. **Build cache.** It runs `docker builder prune --all --force --filter until=168h`, which removes only build cache that no build has used for 7 days, and logs the reclaimed total. It skips this step with a warning unless `docker version` works and reports no Podman engine, because Podman runs `builder prune` as `image prune`, which removes every image no container uses.
+
+The cleanup never runs `docker image prune -a` or `docker system prune` (the opt-in `-p` flag does). If it cannot list or inspect containers, it removes nothing. A failure only logs a warning; it never fails the deployment. A removed build is rebuilt from its pinned `build:` context the next time Compose needs it. It does not touch Docker networks or volumes.
+
+### Unused Image Cleanup
+
+Every image update leaves the version it replaced on the host. Docker only records when an image was built, not when it was pulled or stopped being used, and the `until` prune filter uses that build date, so a version replaced minutes ago can already look old enough to remove. After the [local build cleanup](#local-build-cleanup), every run that deploys therefore runs `cleanup_unused_images`, which keeps its own record of when each image became unused:
+
+1. **Record.** It stores when it first saw each image unused (tab-separated image ID and epoch) in `unused-images` under `DCCD_STATE_DIR`, which defaults to `${XDG_STATE_HOME:-$HOME/.local/state}/dccd`. That is outside the git checkout, so a pull never touches it, and on TrueNAS it is `/home/truenas_admin/.local/state/dccd` on the boot pool, so it survives a reboot. A missing or unreadable record only restarts the 14-day clock; it never causes an immediate removal. An image counts as used while any container, running or stopped, was created from it, so the image of a stopped one-shot job or backup sidecar stays. An image is dropped from the record as soon as a container uses it again.
+2. **Retention.** It removes an image only once its record is 14 days old (`IMAGE_RETENTION_DAYS` at the top of `dccd.sh`), so the version an update replaced stays as a rollback copy. To roll back within those 14 days, revert the image pin: the previous digest is still on the host, so the redeploy does not need to download it again. Each run logs how many unused images it keeps as rollback copies.
+3. **Scope.** Images Compose built (`com.docker.compose.project` label) are left to the local build cleanup.
+4. **Removal.** It removes each expired image's tags and digest references with `docker image rm`, or its ID when it has none, without `--force`. Each removal is logged as `Removed image <refs> (<id>), unused for at least 14 days`. A refused removal logs a warning and keeps its record, so the next run retries.
+
+The cleanup never runs `docker image prune -a` or `docker system prune` (the opt-in `-p` flag does). If it cannot list images or containers, or cannot save the record file, it removes nothing. A failure only logs a warning; it never fails the deployment.
 
 ### Per-Server Age Keys
 
@@ -2194,6 +2345,6 @@ Retirement is the inverse of adding an app. Use the skill at `.github/skills/ret
 Key mechanisms:
 
 - **`dccd-down <app>`** (or `dccd.sh -R <app>`): Server-aware teardown that applies compose overrides and uses the correct project name for each deployment mode.
-- **Auto-cleanup**: During normal deployment, when `dccd.sh` pulls new commits that remove a service directory, it detects the orphaned Compose project and tears it down. Decrypt-only (`-D`) and recovery runs skip this cleanup.
+- **Auto-cleanup**: During normal deployment, when `dccd.sh` pulls new commits that remove a service directory, it detects the orphaned Compose project and tears it down. Decrypt-only (`-D`) and recovery runs skip this cleanup. Images the app built locally are removed by the [local build cleanup](#local-build-cleanup) in the same run. For a service removed from an app that still exists, see [Removed Services Within an App](#removed-services-within-an-app).
 - **`destroy-app`**: Run `destroy-app --dry-run --purge <app>`, then the real purge, **before** the retirement PR is merged and deployed. The [App Destroy Helper](#app-destroy-helper) removes the leftover dataset, Custom App, and service account (`destroy-app --purge`), but refuses apps missing from `truenas-apps.json` and needs `services/<app>/compose.yaml`, so it cannot run after the retirement merge. In that case, clean up manually. Because the purge deletes the host user and group, the retirement PR must record the app's UID and GID in a retained-reservations table (see [Retained Arr Account Reservations](#retained-arr-account-reservations)) and never reuse them.
 - **Retired services log**: Add an entry to `docs/RETIRED-SERVICES.md` with the retirement date, reason, and the last active commit hash so the old configuration is easy to find.

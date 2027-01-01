@@ -146,10 +146,12 @@ trek_tree_setup_file() {
 }
 
 # Only the slow-prune and process-tree tests run real GNU timeout; mock-only
-# backup tests stay runnable with BusyBox or no timeout at all.
+# backup tests stay runnable with BusyBox or no timeout at all. Ubuntu 25.10+
+# (including the ubuntu-26.04 runner) makes uutils the default timeout and
+# ships GNU's as gnutimeout, so prefer that when it exists.
 trek_require_real_timeout() {
   local version
-  REAL_TIMEOUT="$(command -v timeout)" || return 1
+  REAL_TIMEOUT="$(command -v gnutimeout || command -v timeout)" || return 1
   version="$("${REAL_TIMEOUT}" --version)" || return 1
   if [[ "${version}" != *'GNU coreutils'* ]]; then
     printf '%s\n' 'Process-tree tests require GNU timeout (Git Bash on Windows).' >&2

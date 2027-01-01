@@ -62,6 +62,7 @@ nav:
       - Architecture: ARCHITECTURE.md
       - Infrastructure: INFRASTRUCTURE.md
       - Performance: PERFORMANCE.md
+      - Queries: QUERIES.md
   - Guides:
       - Backup Strategy: BACKUP.md
       - Contributing: CONTRIBUTING.md
@@ -69,11 +70,11 @@ nav:
       - Disaster Recovery: DISASTER-RECOVERY.md
       - Home Folders: HOME-FOLDERS.md
       - Linux VM Deployment: VM-LINUX.md
+      - Storage: STORAGE.md
       - Troubleshooting: TROUBLESHOOTING.md
   - Services:
       - AdGuard Home: services/adguard.md
       - AirTrail: services/airtrail.md
-      - Alloy: services/alloy.md
       - Bitwarden Lite: services/bitwarden.md
       - changedetection.io: services/changedetection.md
       - Cloudflared: services/cloudflared.md
@@ -88,12 +89,12 @@ nav:
       - Home Assistant: services/home-assistant.md
       - Homepage: services/homepage.md
       - Immich: services/immich.md
+      - jwt-gate: services/jwt-gate.md
       - Karakeep: services/karakeep.md
       - Matter Server: services/matter-server.md
       - Memos: services/memos.md
       - MeTube: services/metube.md
       - Mosquitto: services/mosquitto.md
-      - Open Archiver: services/open-archiver.md
       - OpenClaw: services/openclaw.md
       - Outline: services/outline.md
       - Plex: services/plex.md
@@ -105,6 +106,9 @@ nav:
       - TREK exporter: services/trek-export.md
       - TubeSync: services/tubesync.md
       - Unifi: services/unifi.md
+      - Vector: services/vector.md
+      - Victoria: services/victoria.md
+      - vmagent: services/vmagent.md
       - Wallos: services/wallos.md
       - Warehouse: services/warehouse.md
       - wmbusmeters: services/wmbusmeters.md

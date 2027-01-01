@@ -41,7 +41,7 @@ services:
   # It runs as non-root and supports user: directly.
   # Hardware transcoding is enabled via the quicksync extends profile.
   immich-server:
-    image: ghcr.io/immich-app/immich-server:v3.2.4@sha256:d317916b28090c33eb36b308464ea391f8b7df1d850fcfea227a39ec879718c2
+    image: ghcr.io/immich-app/immich-server:v3.4.3@sha256:28d427a66d98fd2812211fb596639eab213d3450472b458601cf8de8d2e81440
     container_name: immich-server
     depends_on:
       immich-init:
@@ -184,7 +184,7 @@ services:
   # as failed. `restart: true` re-runs the check whenever immich-server is
   # recreated, which covers every image upgrade. The command only reads the database.
   immich-schema-check:
-    image: ghcr.io/immich-app/immich-server:v3.2.4@sha256:d317916b28090c33eb36b308464ea391f8b7df1d850fcfea227a39ec879718c2
+    image: ghcr.io/immich-app/immich-server:v3.4.3@sha256:28d427a66d98fd2812211fb596639eab213d3450472b458601cf8de8d2e81440
     container_name: immich-schema-check
     depends_on:
       immich-server:
@@ -240,7 +240,7 @@ services:
   # It runs as non-root and supports user: directly.
   # Hardware acceleration is enabled via the OpenVINO extends profile (Intel iGPU).
   immich-machine-learning:
-    image: ghcr.io/immich-app/immich-machine-learning:v3.2.4-openvino@sha256:ee28c9419670b7f4c17765fb089527eff977deb8e8fb83e714aa1fa57aa89736
+    image: ghcr.io/immich-app/immich-machine-learning:v3.4.3-openvino@sha256:6f28fddebf819cd1f3e205773789459a622fdfdb2e3d0a76677c7fc26ba1d62e
     container_name: immich-machine-learning
     depends_on:
       immich-init:
@@ -331,6 +331,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      # Squid saves netdb.state here hourly; the root filesystem is read-only.
+      - /var/spool/squid:size=8m,uid=65534,gid=65534,mode=0700
     volumes:
       - ./config/squid/server.conf:/etc/squid/squid.conf:ro
     healthcheck: &squid-healthcheck
@@ -382,6 +384,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      # Squid saves netdb.state here hourly; the root filesystem is read-only.
+      - /var/spool/squid:size=8m,uid=65534,gid=65534,mode=0700
     volumes:
       - ./config/squid/ml.conf:/etc/squid/squid.conf:ro
     healthcheck: *squid-healthcheck
@@ -389,7 +393,7 @@ services:
       - "config.sha256=${CONFIG_HASH:-}"
 
   immich-redis:
-    image: docker.io/valkey/valkey:9-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: docker.io/valkey/valkey:9-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     container_name: immich-redis
     # requirepass via command because the REDIS_PASSWORD env var isn't picked up
     command: >
@@ -481,12 +485,12 @@ services:
       retries: 3
       start_period: 30s
 
-  # postgres_exporter — exposes immich-db metrics on :9187 for Alloy to scrape.
+  # postgres_exporter — exposes immich-db metrics on :9187 for vmagent to scrape.
   # Joins immich-backend only; metrics are reachable only by services already
-  # on immich-backend (the app, the DB, and Alloy once it joins this network).
+  # on immich-backend (the app, the DB, and vmagent).
   # The official quay.io/prometheuscommunity/postgres-exporter image is built
   # FROM scratch and ships only the static binary — no shell, no wget/curl, so
-  # `disable: true` is the only viable healthcheck (mirrors the Alloy pattern).
+  # `disable: true` is the only viable healthcheck (mirrors the vmagent pattern).
   immich-db-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     container_name: immich-db-exporter
@@ -525,7 +529,7 @@ services:
     read_only: true
     healthcheck:
       # postgres-exporter image is built FROM scratch — no shell, no probe
-      # utilities. Liveness is monitored externally via Alloy's scrape error
+      # utilities. Liveness is monitored externally via vmagent's scrape error
       # rate; a stuck exporter shows up as `up{job="postgres_immich"}=0`.
       disable: true
 

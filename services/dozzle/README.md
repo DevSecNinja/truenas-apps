@@ -12,9 +12,9 @@ When debugging container issues, tailing logs via `docker logs` on the CLI is sl
 
 ## Access
 
-| URL                                  | Description                                                             |
-| ------------------------------------ | ----------------------------------------------------------------------- |
-| `https://logs.${DOMAINNAME}`         | Web UI (Traefik Forward Auth, then Pocket ID OIDC)                      |
+| URL | Description |
+| - | - |
+| `https://logs.${DOMAINNAME}` | Web UI (Traefik Forward Auth, then Pocket ID OIDC) |
 | `https://logs.${DOMAINNAME}/api/mcp` | MCP endpoint for agents (header secret plus bearer token, LAN/VPN only) |
 
 ## Architecture
@@ -26,12 +26,11 @@ When debugging container issues, tailing logs via `docker logs` on the CLI is sl
 
 ### Services
 
-| Container             | Role                                                                                                                                               |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dozzle-init`         | One-shot init: with `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets (see [Secrets](#secrets)), then chowns `./data` to `3109:3109` |
-| `dozzle`              | Log viewer web UI with Pocket ID OIDC login and read-only MCP server; connects to Docker via socket proxy                                          |
-| `dozzle-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `ALLOW_LOGS=1`, `POST=0`)              |
-| `dozzle-dccd-runs`    | Tails the DCCD run log (`/dccd/runs.log`, read-only, no network) so Dozzle shows each svlnas run; see [DCCD Run Records](#dccd-run-records)        |
+| Container | Role |
+| - | - |
+| `dozzle-init` | One-shot init: with `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets (see [Secrets](#secrets)), then chowns `./data` to `3109:3109` |
+| `dozzle` | Log viewer web UI with Pocket ID OIDC login and read-only MCP server; connects to Docker via socket proxy |
+| `dozzle-docker-proxy` | LinuxServer socket-proxy: read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `SYSTEM=1`, `ALLOW_LOGS=1`, `POST=0`) |
 
 ### Docker Socket Proxy
 
@@ -40,6 +39,10 @@ Dozzle never mounts the Docker socket directly. A dedicated [LinuxServer socket-
 Dozzle streams container logs through `/containers/{id}/logs`. Since socket-proxy 3.4.3 the proxy denies that path unless `ALLOW_LOGS=1` is set, even with `CONTAINERS=1`, so the proxy enables it. The other `ALLOW_*` options stay off.
 
 The proxy also sets `NETWORKS=1`. Dozzle v11.6.0's network panel calls Docker NetworkInspect (`GET /networks/{name}`), and without the flag the proxy answers 403 (seen for `adguard-backend` and `adguard-frontend`). Upstream's minimal socket-proxy example lists only `CONTAINERS`, `INFO` and `EVENTS`. Access stays read-only because `POST=0` blocks every network change.
+
+`SYSTEM=1` allows the read-only `GET /system/df`. Dozzle 11.6 reads volume sizes and reclaimable image space through Docker DiskUsage (`internal/container/docker/client.go` in v11.6.3). Without the flag the proxy answered 403 (seen on 2026-12-27 and 2026-12-28 as `GET /v1.51/system/df?type=image&type=volume&type=build-cache&verbose=1`), which trips the `SocketProxyDenied` alert proposed in #1783. `POST=0` still blocks `POST /system/prune` and every other change.
+
+The proxy logs every request at `info`, so `docker logs dozzle-docker-proxy` and Dozzle show the full stream. Vector ships only its non-2xx and abnormally ended request lines, such as 403 denials, to VictoriaLogs; see [Vector § Pipeline and Filters](vector.md#pipeline-and-filters).
 
 ## Secrets
 
@@ -67,17 +70,17 @@ With `DOZZLE_AUTH_PROVIDER=oidc`, `dozzle-init` fails if `DOMAINNAME`, either OI
 
 Dozzle signs users in with its native OIDC provider against Pocket ID. Traefik Forward Auth stays in front of the whole host.
 
-| Setting             | Value                                                                         |
-| ------------------- | ----------------------------------------------------------------------------- |
-| Provider            | `oidc` (`DOZZLE_AUTH_PROVIDER`, set to the same value on `dozzle-init`)       |
-| Issuer              | `https://id.${DOMAINNAME}` (`DOZZLE_AUTH_OIDC_ISSUER`, discovered at login)   |
-| Provider name       | `Pocket ID` (`DOZZLE_AUTH_OIDC_NAME`)                                         |
-| Client type         | Confidential, PKCE S256                                                       |
-| Callback URL        | `https://logs.${DOMAINNAME}/api/auth/callback`                                |
-| Logout callback URL | `https://logs.${DOMAINNAME}/login`                                            |
-| Scopes              | `openid profile email` (always requested by Dozzle)                           |
-| Session TTL         | `8h` (`DOZZLE_AUTH_TTL`)                                                      |
-| Credentials         | `DOZZLE_AUTH_OIDC_CLIENT_ID` and `DOZZLE_AUTH_OIDC_CLIENT_SECRET` from `.env` |
+| Setting | Value |
+| - | - |
+| Provider | `oidc` (`DOZZLE_AUTH_PROVIDER`, set to the same value on `dozzle-init`) |
+| Issuer | `https://id.${DOMAINNAME}` (`DOZZLE_AUTH_OIDC_ISSUER`, discovered at login) |
+| Provider name | `Pocket ID` (`DOZZLE_AUTH_OIDC_NAME`) |
+| Client type | Confidential, PKCE S256 |
+| Callback URL | `https://logs.${DOMAINNAME}/api/auth/callback` |
+| Logout callback URL | `https://logs.${DOMAINNAME}/login` |
+| Scopes | `openid profile email` (always requested by Dozzle) |
+| Session TTL | `8h` (`DOZZLE_AUTH_TTL`) |
+| Credentials | `DOZZLE_AUTH_OIDC_CLIENT_ID` and `DOZZLE_AUTH_OIDC_CLIENT_SECRET` from `.env` |
 
 ### Layers
 
@@ -103,10 +106,10 @@ Under `oidc`, Pocket ID owns users, roles and filters, and Dozzle does not read 
 
 Dozzle reads claims from the ID token or userinfo, not from the access token. Pocket ID custom claims ship with the `profile` scope, which Dozzle always requests.
 
-| Claim            | Owner value | Effect                                                                             |
-| ---------------- | ----------- | ---------------------------------------------------------------------------------- |
-| `dozzle_roles`   | `download`  | The owner can download logs; `notifications`, `cloud` and `update` are not granted |
-| `dozzle_filters` | Unset       | Every container is visible, as before the switch                                   |
+| Claim | Owner value | Effect |
+| - | - | - |
+| `dozzle_roles` | `download` | The owner can download logs; `notifications`, `cloud` and `update` are not granted |
+| `dozzle_filters` | Unset | Every container is visible, as before the switch |
 
 - **Roles:** Dozzle reads `dozzle_roles`, then `resource_access.<client-id>.roles`, then `roles`, and deliberately never `groups`. A login without the claim, or with an empty one, is refused and logged as `OIDC login rejected: no roles claim found ...`. Valid names are `shell`, `actions`, `update`, `download`, `notifications`, `cloud`, `all` and `none`; a `^` prefix subtracts a role. Dozzle accepts a plain string or an array.
 - **Shell and actions:** off globally. `DOZZLE_ENABLE_SHELL` and `DOZZLE_ENABLE_ACTIONS` are unset and the socket proxy has `POST=0`, so even a `shell` role grants nothing.
@@ -127,10 +130,10 @@ Dozzle reads claims from the ID token or userinfo, not from the access token. Po
 
 Under `oidc`, Dozzle's login page skips its button and redirects straight to Pocket ID. Expected behaviour, not yet verified live:
 
-| Forward Auth sign-in | Dozzle sign-in                                                                                                                             |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Pocket ID            | Redirects only, no second prompt: Pocket ID already has a session, **Skip Consent Screen** is on and **Requires Re-Authentication** is off |
-| Entra ID             | Pocket ID asks for a passkey once; later Dozzle logins are silent while the Pocket ID session lasts                                        |
+| Forward Auth sign-in | Dozzle sign-in |
+| - | - |
+| Pocket ID | Redirects only, no second prompt: Pocket ID already has a session, **Skip Consent Screen** is on and **Requires Re-Authentication** is off |
+| Entra ID | Pocket ID asks for a passkey once; later Dozzle logins are silent while the Pocket ID session lasts |
 
 After the 8-hour TTL the redirect repeats, silently while the Pocket ID session is alive. Pocket ID's global **Session Duration** in **Application Configuration** sets that lifetime.
 
@@ -226,13 +229,13 @@ Dozzle's built-in [MCP server](https://github.com/amir20/dozzle/blob/main/docs/g
 !!! danger "Owner's desktop client only"
     The tokens are for the owner's GitHub Copilot app on the desktop. Never configure them for OpenClaw, Hermes, Paperclip or any other automated or shared agent: every caller sees all container logs and labels.
 
-| Tool                    | Purpose                                                    |
-| ----------------------- | ---------------------------------------------------------- |
-| `get_container_logs`    | Read the logs of a container                               |
-| `get_container_stats`   | Read CPU and memory history                                |
-| `list_containers`       | List names, images and state; labels with `include_labels` |
-| `list_hosts`            | List the Docker hosts Dozzle is connected to               |
-| `search_container_logs` | Search container logs                                      |
+| Tool | Purpose |
+| - | - |
+| `get_container_logs` | Read the logs of a container |
+| `get_container_stats` | Read CPU and memory history |
+| `list_containers` | List names, images and state; labels with `include_labels` |
+| `list_hosts` | List the Docker hosts Dozzle is connected to |
+| `search_container_logs` | Search container logs |
 
 ### How the Gate Works
 
@@ -248,7 +251,7 @@ The `dozzle-monitor` router on the internal monitoring entrypoint only serves `G
 
 After a match, `chain-no-auth-mobile@file` applies the `mobile-ipallowlist` source allowlist (LAN and VPN), strips identity headers, rate limits and sets secure headers. The `dozzle-mcp-strip` middleware then removes `X-Dozzle-Mcp-Token`, so Dozzle never sees the header secret. `Authorization` passes through unchanged; Traefik's access log drops that header field. Dozzle then requires `Authorization: Bearer <DOZZLE_MCP_TOKEN>` and answers a missing or wrong bearer with 401 and an OAuth challenge. Any request without the right header secret, on another path or with another method falls through to `dozzle-rtr` and Forward Auth.
 
-Under `oidc`, Dozzle also serves its own MCP OAuth authorization server: `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/api/mcp`, `/api/oauth/register` (dynamic client registration), `/api/oauth/token` and `/api/oauth/authorize`, plus `/api/auth/login` and `/api/auth/callback`. None of them has its own router, so they are reachable only through `dozzle-rtr` behind Forward Auth. Dozzle-native MCP OAuth is rejected as a gate: under the outer-gate rule from [#1280](https://github.com/DevSecNinja/truenas-apps/pull/1280) it is app-native, not an outer gate. Edge-validated Pocket ID tokens for MCP wait on the running [#1280](https://github.com/DevSecNinja/truenas-apps/pull/1280)/[#1387](https://github.com/DevSecNinja/truenas-apps/issues/1387) spike. A client that starts OAuth discovery therefore hits the Forward Auth redirect and fails closed without ever getting a token.
+Under `oidc`, Dozzle also serves its own MCP OAuth authorization server: `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/api/mcp`, `/api/oauth/register` (dynamic client registration), `/api/oauth/token` and `/api/oauth/authorize`, plus `/api/auth/login` and `/api/auth/callback`. None of them has its own router, so they are reachable only through `dozzle-rtr` behind Forward Auth. Dozzle-native MCP OAuth is rejected as a gate: under the outer-gate rule from [#1280](https://github.com/DevSecNinja/truenas-apps/pull/1280) it is app-native, not an outer gate. Edge-validated Pocket ID tokens for MCP wait on [#1280](https://github.com/DevSecNinja/truenas-apps/pull/1280) and [#1387](https://github.com/DevSecNinja/truenas-apps/issues/1387), both still open. A client that starts OAuth discovery therefore hits the Forward Auth redirect and fails closed without ever getting a token.
 
 ```mermaid
 flowchart LR
@@ -263,10 +266,10 @@ flowchart LR
 
 ### Two Tokens
 
-| Secret                   | Header                  | Checked by                 | Role                                                                                                     |
-| ------------------------ | ----------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `DOZZLE_MCP_PROXY_TOKEN` | `X-Dozzle-Mcp-Token`    | Traefik (`dozzle-mcp-rtr`) | Outer gate of the header-secret type from [#1280](https://github.com/DevSecNinja/truenas-apps/pull/1280) |
-| `DOZZLE_MCP_TOKEN`       | `Authorization: Bearer` | Dozzle                     | Inner gate, honoured because an auth provider is set                                                     |
+| Secret | Header | Checked by | Role |
+| - | - | - | - |
+| `DOZZLE_MCP_PROXY_TOKEN` | `X-Dozzle-Mcp-Token` | Traefik (`dozzle-mcp-rtr`) | Outer gate of the header-secret type from [#1280](https://github.com/DevSecNinja/truenas-apps/pull/1280) |
+| `DOZZLE_MCP_TOKEN` | `Authorization: Bearer` | Dozzle | Inner gate, honoured because an auth provider is set |
 
 - The outer secret is named `DOZZLE_MCP_PROXY_TOKEN` so Dozzle does not read it as its own token. Its header is a custom one rather than `Authorization`, because the repository's outer-gate rule recognises a header secret only as an exact ``Header(`Name`, `${VAR}`)`` matcher with a SOPS-encrypted `VAR`.
 - Dozzle honours `DOZZLE_MCP_TOKEN` only with `--auth-provider simple` or `oidc` (upstream [amir20/dozzle#5605](https://github.com/amir20/dozzle/pull/5605)). It must be at least 32 characters without whitespace, or Dozzle fails at startup; `dozzle-init` additionally requires letters and digits only.
@@ -434,18 +437,6 @@ A disposable rootless Podman run on 2026-12-16 used Dozzle v11.6.0 with `DOZZLE_
 <!-- dprint-ignore -->
 !!! warning "Not yet validated live"
     No live Pocket ID login and no run through Traefik with OIDC have been done yet. The double-login behaviour, the custom claims, server-side reachability of `id.${DOMAINNAME}` and both gates together stay unverified until the checks in [Switchover Order](#switchover-order) pass.
-
-## DCCD Run Records
-
-DCCD runs as a host cron job and Dozzle reads only container logs, so DCCD's run records would not appear in Dozzle. `dozzle-dccd-runs` closes that gap: it runs `tail -n 20 -F /dccd/runs.log`, and its stdout is the run log. The Dozzle UI and the MCP tools (`search_container_logs`, `get_container_logs` on container `dozzle-dccd-runs`) then show which commit each svlnas run applied. The record fields and host-side checks are in the root README under [Checking the Applied Commit](https://github.com/DevSecNinja/truenas-apps/blob/main/README.md#checking-the-applied-commit).
-
-- **Isolation**: the pinned busybox image from `dozzle-init`, UID `3109`, `network_mode: none`, read-only root, `cap_drop: ALL`, 16 MiB memory limit. Its only mount is `../../.dccd` on `/dccd`, read-only; no Docker socket.
-- **Health**: `test -r /dccd/runs.log`.
-- **Rotation**: DCCD renames `runs.log` to `runs.log.1` at 1000 lines; busybox `tail -F` reopens the new file by name.
-- **Duplicates**: after a restart the container replays the last 20 records, so a record can appear twice. The `ts` field identifies the run.
-- **svlazext**: Dozzle connects only to svlnas's Docker, so svlazext records stay in its journal and `runs.log`. Adding svlazext to Dozzle (for example with a Dozzle agent) is a separate follow-up.
-
-The trade-off is one extra always-running container of about 1 MiB on svlnas, in exchange for deploy visibility in Dozzle. It needs no new secret, UID or TrueNAS Custom App change; it ships inside the existing dozzle Custom App through `dccd-all` or the normal cron run.
 
 ## Upgrade Notes
 

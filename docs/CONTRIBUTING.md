@@ -157,16 +157,16 @@ chmod 600 "$key_file"
 
 Dependency updates are managed by Renovate. Only `renovate.json5` lives in this repository — every other file below is a **remote preset** in [`DevSecNinja/.github`](https://github.com/DevSecNinja/.github), pulled in through the `extends` list. There is no `.renovate/` directory here.
 
-| File                                                          | Purpose                                                                                                             |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `renovate.json5`                                              | Root config — global settings, `extends` index, repo-local creation schedule, concurrency cap and digest exceptions |
-| `github>DevSecNinja/.github//.renovate/autoMerge.json5`       | Auto-merge policy (`pin`, `pinDigest`, `digest`, `minor`, `patch`)                                                  |
-| `github>DevSecNinja/.github//.renovate/base.json5`            | Shared baseline settings common to all `DevSecNinja` repositories                                                   |
-| `github>DevSecNinja/.github//.renovate/customManagers.json5`  | Regex managers for SOPS version, mise min_version, workflow versions                                                |
-| `github>DevSecNinja/.github//.renovate/groups.json5`          | Grouped updates (weekly "all non-major dependencies" batch, postgres, mise)                                         |
-| `github>DevSecNinja/.github//.renovate/labels.json5`          | PR labels by update type and datasource                                                                             |
-| `github>DevSecNinja/.github//.renovate/packageRules.json5`    | Release age gates, non-Docker-Hub registry gating, stale flag, linuxserver versioning                               |
-| `github>DevSecNinja/.github//.renovate/semanticCommits.json5` | Scoped commit messages with version arrows                                                                          |
+| File | Purpose |
+| - | - |
+| `renovate.json5` | Root config — global settings, `extends` index, repo-local creation schedule, concurrency cap and digest exceptions |
+| `github>DevSecNinja/.github//.renovate/autoMerge.json5` | Auto-merge policy (`pin`, `pinDigest`, `digest`, `minor`, `patch`) |
+| `github>DevSecNinja/.github//.renovate/base.json5` | Shared baseline settings common to all `DevSecNinja` repositories |
+| `github>DevSecNinja/.github//.renovate/customManagers.json5` | Regex managers for SOPS version, mise min_version, workflow versions |
+| `github>DevSecNinja/.github//.renovate/groups.json5` | Grouped updates (weekly "all non-major dependencies" batch, postgres, mise) |
+| `github>DevSecNinja/.github//.renovate/labels.json5` | PR labels by update type and datasource |
+| `github>DevSecNinja/.github//.renovate/packageRules.json5` | Release age gates, non-Docker-Hub registry gating, stale flag, linuxserver versioning |
+| `github>DevSecNinja/.github//.renovate/semanticCommits.json5` | Scoped commit messages with version arrows |
 
 ### Update timing policy
 
@@ -178,16 +178,16 @@ This is a capacity-only change: the `rebaseWhen: "never"` frozen cohort, groupin
 
 Creation timing is separate from merge eligibility. Native `minimumReleaseAge` checks remain in place where configured and trusted release timestamps are available. Independently, the required `pr-cooldown` check on `renovate/docker-gated-*` branches still waits 14 days from the HEAD committer time. The age policies are:
 
-| Update type   | Manager / datasource                                                           | Minimum age           | Merge        |
-| ------------- | ------------------------------------------------------------------------------ | --------------------- | ------------ |
-| minor / patch | `actions/*` GitHub Actions                                                     | 3 days                | Auto-merged  |
-| minor / patch | All other GitHub Actions                                                       | 14 days               | Auto-merged  |
-| minor / patch | Docker images                                                                  | 14 days               | Auto-merged  |
-| minor / patch | GitHub Releases                                                                | 14 days               | Auto-merged  |
-| minor / patch | `mise` tools                                                                   | 14 days               | Auto-merged  |
-| digest        | Docker images pinned to `:latest` / `:beta` or explicitly matched rolling tags | 0 (native; see below) | Auto-merged  |
-| digest        | GitHub Actions refs pinned to `main`                                           | 14 days               | Auto-merged  |
-| major         | Everything                                                                     | 14 days               | Manual merge |
+| Update type | Manager / datasource | Minimum age | Merge |
+| - | - | - | - |
+| minor / patch | `actions/*` GitHub Actions | 3 days | Auto-merged |
+| minor / patch | All other GitHub Actions | 14 days | Auto-merged |
+| minor / patch | Docker images | 14 days | Auto-merged |
+| minor / patch | GitHub Releases | 14 days | Auto-merged |
+| minor / patch | `mise` tools | 14 days | Auto-merged |
+| digest | Docker images pinned to `:latest` / `:beta` or explicitly matched rolling tags | 0 (native; see below) | Auto-merged |
+| digest | GitHub Actions refs pinned to `main` | 14 days | Auto-merged |
+| major | Everything | 14 days | Manual merge |
 
 The existing Docker mutable-channel and rolling-tag digest rules set `minimumReleaseAge: "0"`. Docker Hub digest updates covered by these rules are outside the Docker-gated scope and can flow sooner, subject to other required checks and queue limits; not every update waits 14 days. This native age exception does not bypass `pr-cooldown` on Docker-gated branches.
 
@@ -227,13 +227,15 @@ Two consequences worth knowing:
 
 Background: ADR 0005 in `DevSecNinja/.github` (`docs/design-decisions/0005-pr-age-cooldown-for-untrusted-timestamps.md`), which classifies `pr-cooldown` as a load-bearing control. For why `docker.io` is preferred when the same image is available on several registries, see [Architecture § Image Selection: Registry Preference](ARCHITECTURE.md#image-selection-registry-preference).
 
+**First-seen release ledger.** Images listed in the `renovate.json5` rule **Release dates for non-Docker-Hub images from the first-seen ledger** skip the gate above. They take their release dates from [DevSecNinja/release-ledger](https://github.com/DevSecNinja/release-ledger), which records when each tag was first seen, so the shared 14-day `minimumReleaseAge` applies natively and Renovate proposes the newest version that is at least 14 days old. Each image must also be listed in the ledger's `images.txt`, or it gets no updates at all (fails closed). Our own Excalidraw build (`ghcr.io/devsecninja/excalidraw`) uses this route: its builder does not soak, and it publishes a `YYYY.MM.DD` release tag per build that the ledger dates.
+
 #### Frozen-candidate cohort
 
-This rule started as a Homepage pilot and was expanded in [#793](https://github.com/DevSecNinja/truenas-apps/pull/793). Homepage, both Immich app images and Home Assistant have since moved to the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
+Only Docker Hardened Images still use this rule. Homepage, both Immich app images and Home Assistant take their release dates from the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze dhi.io update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
 
-- **Traefik:** `dhi.io/traefik` — single-image update coverage for important infrastructure.
+- **Docker Hardened Images:** `dhi.io/**`, every `dhi.io` image. DHI re-pushes exact tags often (`dhi.io/playwright` 1.66.1 got five new digests in four days). Under the shared `rebaseWhen: "conflicted"`, Renovate rewrote the open `renovate/docker-gated-*` branch for each re-push, which moved the HEAD committer date and restarted the 14-day `pr-cooldown`; Alloy [#1030](https://github.com/DevSecNinja/truenas-apps/pull/1030) was rewritten 14 times and Playwright [#1035](https://github.com/DevSecNinja/truenas-apps/pull/1035) 34 times, so neither finished its soak ([#1686](https://github.com/DevSecNinja/truenas-apps/issues/1686)). `tests/dccd/unit/dhi_renovate_freeze.bats` checks that this is the only rule setting `rebaseWhen: "never"`, that it matches `dhi.io/**`, that every `dhi.io` image in the compose files falls under it, and that no later rule sets `rebaseWhen` for a `dhi.io` image again.
 
-Matching is by exact package name, not by stack or registry; every other image is excluded. The aim is to let existing candidates finish their soak instead of repeatedly restarting it as newer candidates appear.
+Matching is by package-name pattern, not by stack; every non-`dhi.io` image is excluded. The aim is to let existing candidates finish their soak instead of repeatedly restarting it as newer candidates appear.
 
 - **Existing branch:** Ordinary automatic Renovate version/digest rewrites to the same existing branch stop. This freezes that branch's candidate; it is **not a per-digest queue**. Separate major-update branches and stale-branch cleanup remain normal.
 - **Cooldown:** The independent required `pr-cooldown` check on `renovate/docker-gated-*` branches still waits 14 days from the HEAD committer date and reevaluates every six hours. Expanding the rule does not rewrite existing HEADs or reset their elapsed age; current candidates retain time already accrued.
@@ -241,7 +243,7 @@ Matching is by exact package name, not by stack or registry; every other image i
 - **Merge:** GitHub `platformAutomerge` is already enabled. Non-strict up-to-date protection allows an eligible PR that is behind the base branch but has no conflicts to merge once all required checks pass, without rebasing merely to catch up.
 - **Next candidate:** After merge, a normal hosted Renovate run may propose the latest candidate on any day, subject to the rate/concurrency limits described above and queue bottlenecks. The new candidate starts a fresh soak. Intermediate versions/digests are not queued individually.
 
-**Operator intervention:** Conflicts, failing builds, and known-bad releases need an operator; the frozen branch will not automatically repair them. Disable automerge for a known-bad candidate before diagnosing it so a passing cooldown cannot cause an unwanted merge. In particular, Traefik is important infrastructure: retain manual rejection or refresh when a candidate is known-bad or a newer release contains a needed security fix. This policy does not force unsafe candidates to finish soaking or merge.
+**Operator intervention:** Conflicts, failing builds, and known-bad releases need an operator; the frozen branch will not automatically repair them. Disable automerge for a known-bad candidate before diagnosing it so a passing cooldown cannot cause an unwanted merge. A frozen `dhi.io` candidate that is known-bad, or one superseded by a newer release with a needed security fix, needs manual rejection or refresh; Traefik is the most important case because it is core infrastructure. This policy does not force unsafe candidates to finish soaking or merge.
 
 <!-- dprint-ignore -->
 !!! warning "Rebasing can replace the candidate and restart the cooldown"
@@ -249,7 +251,7 @@ Matching is by exact package name, not by stack or registry; every other image i
 
 **Observed first cycle:** Homepage [#722](https://github.com/DevSecNinja/truenas-apps/pull/722) retained HEAD `6d3dfe8` (2026-09-10 02:32:56 UTC) and candidate `v2.3.0@sha256:f820276654539cdc2cf0169f28188d135919a7984fad76d83d8d5ff1383f3705` through the newer `v2.4.0` release on 2026-09-17. After 55 pending cooldown status posts, the check succeeded on 2026-09-24 at 04:48:54 UTC and automerge followed at 04:49:22 UTC. This demonstrates one freeze/soak/automerge cycle. As of 2026-09-28, the next `v2.4.0` candidate was only **Rate-Limited** in dashboard [#115](https://github.com/DevSecNinja/truenas-apps/issues/115); no next PR or new soak had been observed.
 
-**Scope and rollback:** The original frozen-cohort expansion was repository-local, not a global or shared-config change. It included no workflow, cooldown algorithm/duration, branch naming, grouping, automerge, rate-limit, digest-enabling, or image-pin changes. To roll back the freeze, remove the local freeze rule from `renovate.json5`; Traefik then inherits the shared `rebaseWhen: "conflicted"` behavior again.
+**Scope and rollback:** The original frozen-cohort expansion was repository-local, not a global or shared-config change. It included no workflow, cooldown algorithm/duration, branch naming, grouping, automerge, rate-limit, digest-enabling, or image-pin changes. To roll back the freeze, narrow or remove the local freeze rule in `renovate.json5` (and update `tests/dccd/unit/dhi_renovate_freeze.bats` to match); the `dhi.io` images it no longer matches then inherit the shared `rebaseWhen: "conflicted"` behavior again.
 
 Broader rollout tracking remains open in [#758](https://github.com/DevSecNinja/truenas-apps/issues/758); related: [#759](https://github.com/DevSecNinja/truenas-apps/issues/759).
 
@@ -278,7 +280,7 @@ network must start its description with this owner step:
 > [Recreating Networks After a Configuration Change](ARCHITECTURE.md#recreating-networks-after-a-configuration-change).
 
 Merging it while DCCD is scheduled lets the next run stop apps whose network
-is still attached to Traefik or Alloy and leave them down, as on 2026-12-17.
+is still attached to Traefik or vmagent and leave them down, as on 2026-12-17.
 Adding a new network needs no owner step. Neither does changing only which
 networks a service joins.
 
@@ -323,12 +325,12 @@ to produce release-scoped notes and creates the GitHub Release automatically.
 
 ### Tools
 
-| Tool         | Role                                                             |
-| ------------ | ---------------------------------------------------------------- |
-| `cog`        | Version bump, bump commit, git tag, push orchestration           |
-| `git-cliff`  | Changelog generation (`CHANGELOG.md` + GitHub Release notes)     |
+| Tool | Role |
+| - | - |
+| `cog` | Version bump, bump commit, git tag, push orchestration |
+| `git-cliff` | Changelog generation (`CHANGELOG.md` + GitHub Release notes) |
 | `cliff.toml` | Commit grouping, body template, GitHub commit link configuration |
-| `cog.toml`   | Bump hooks, tag prefix, merge-commit filtering                   |
+| `cog.toml` | Bump hooks, tag prefix, merge-commit filtering |
 
 ## Task Runner
 
@@ -350,18 +352,18 @@ task --list
 
 Common workflows:
 
-| Command                 | What it does                                                                     |
-| ----------------------- | -------------------------------------------------------------------------------- |
-| `task install`          | Install all dependencies (mise tools + BATS libraries)                           |
-| `task test`             | Run the full test suite                                                          |
-| `task lint`             | Run all linters (YAML, shell, actions, security)                                 |
-| `task format`           | Auto-format all files (YAML, shell, Markdown)                                    |
-| `task format:check`     | Check formatting without modifying files                                         |
-| `task ci:local`         | Run the full CI pipeline locally (format check + lint + compose validate + test) |
-| `task ci:quick`         | Quick checks — format and lint only, no tests                                    |
-| `task compose:validate` | Validate all compose files                                                       |
-| `task pre-commit`       | Run lefthook pre-commit hooks                                                    |
-| `task docs:serve`       | Live-preview the MkDocs site locally                                             |
+| Command | What it does |
+| - | - |
+| `task install` | Install all dependencies (mise tools + BATS libraries) |
+| `task test` | Run the full test suite |
+| `task lint` | Run all linters (YAML, shell, actions, security) |
+| `task format` | Auto-format all files (YAML, shell, Markdown) |
+| `task format:check` | Check formatting without modifying files |
+| `task ci:local` | Run the full CI pipeline locally (format check + lint + compose validate + test) |
+| `task ci:quick` | Quick checks — format and lint only, no tests |
+| `task compose:validate` | Validate all compose files |
+| `task pre-commit` | Run lefthook pre-commit hooks |
+| `task docs:serve` | Live-preview the MkDocs site locally |
 
 Run `task help` for detailed usage examples.
 
@@ -370,11 +372,11 @@ Run `task help` for detailed usage examples.
 The repository has a [BATS](https://github.com/bats-core/bats-core) suite for `scripts/dccd.sh` and
 the SOPS random-secret helper, with 214 tests:
 
-| Category    | Count | What it tests                                                        |
-| ----------- | ----- | -------------------------------------------------------------------- |
-| Unit        | 142   | DCCD functions and 21 mocked SOPS secret-helper tests                |
-| Integration | 72    | DCCD workflows and three integration tests using real Age and SOPS   |
-| E2E         | 4     | Real Docker containers for DCCD — skipped locally and run separately |
+| Category | Count | What it tests |
+| - | - | - |
+| Unit | 142 | DCCD functions and 21 mocked SOPS secret-helper tests |
+| Integration | 72 | DCCD workflows and three integration tests using real Age and SOPS |
+| E2E | 4 | Real Docker containers for DCCD — skipped locally and run separately |
 
 ### Running tests
 

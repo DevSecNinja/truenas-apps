@@ -9,15 +9,14 @@ discovery_setup() {
   MOCK_BIN="${DISCOVERY_TMPDIR}/bin"
   MOCK_LOG="${DISCOVERY_TMPDIR}/calls"
   export MOCK_BIN MOCK_LOG
-  mkdir -p "${MOCK_BIN}" "${MOCK_LOG}" "${DISCOVERY_TMPDIR}/services/open-archiver"
+  mkdir -p "${MOCK_BIN}" "${MOCK_LOG}" "${DISCOVERY_TMPDIR}/services/anchor-app"
   export PATH="${MOCK_BIN}:${PATH}"
   export LC_ALL=C
-  DISCOVERY_IMAGE="$(yq -r '.x-app.image' "${REPO_ROOT}/services/open-archiver/compose.yaml")"
+  DISCOVERY_IMAGE="$(yq -r '.x-app.image' "${DISCOVERY_FIXTURES}/mapping.compose")"
   export DISCOVERY_IMAGE
   DISCOVERY_BARE="${DISCOVERY_IMAGE%%@*}"
   export DISCOVERY_BARE
-  cp "${DISCOVERY_FIXTURES}/mapping.compose" "${DISCOVERY_TMPDIR}/services/open-archiver/compose.yaml"
-  yq -i '.x-app.image = strenv(DISCOVERY_IMAGE)' "${DISCOVERY_TMPDIR}/services/open-archiver/compose.yaml"
+  cp "${DISCOVERY_FIXTURES}/mapping.compose" "${DISCOVERY_TMPDIR}/services/anchor-app/compose.yaml"
   cd "${DISCOVERY_TMPDIR}" || return
 }
 
@@ -61,6 +60,8 @@ discovery_mock_monitors() {
     chmod +x "${MOCK_BIN}/${command}"
   done
   export DISCOVERY_SARIF="${DISCOVERY_FIXTURES}/scan.sarif"
+  export DISCOVERY_DHI_LIB_SARIF="${DISCOVERY_FIXTURES}/scan-dhi-binary.sarif"
+  export DISCOVERY_DHI_LIB_JSON="${DISCOVERY_FIXTURES}/scan-dhi-binary.json"
   export DISCOVERY_OPEN_ISSUE=0 DISCOVERY_STALE=0
   export THRESHOLD_DAYS=90 GH_TOKEN=offline-fixture GITHUB_TOKEN=offline-fixture
   export HOME="${DISCOVERY_TMPDIR}" GH_CONFIG_DIR="${DISCOVERY_TMPDIR}/gh"

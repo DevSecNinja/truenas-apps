@@ -24,7 +24,7 @@ DESTROY_WAIT_TIMEOUT="${DESTROY_WAIT_TIMEOUT:-900}"
 BACKUP_MAX_AGE_MINUTES=2880
 
 # Apps whose removal would break the whole environment.
-PROTECTED_APPS=(traefik adguard alloy gatus pocket-id _bootstrap shared)
+PROTECTED_APPS=(traefik adguard gatus pocket-id _bootstrap shared)
 
 DRY_RUN=0
 PURGE=0

@@ -19,7 +19,7 @@ setup() {
 	COMPOSE="${REPO_ROOT}/services/wallos/compose.yaml"
 	CONFIG="${REPO_ROOT}/services/wallos/config"
 	START_SH="${CONFIG}/wallos/start.sh"
-	CRONTAB="${REPO_ROOT}/tests/wallos/fixtures/cronjobs-v5.13.1"
+	CRONTAB="${REPO_ROOT}/tests/wallos/fixtures/cronjobs-v6.2.0"
 	TEST_ROOT="$(mktemp -d "${BATS_TMPDIR}/wallos-test.XXXXXX")"
 }
 
@@ -215,7 +215,7 @@ run_init() {
 	assert_failure 2
 }
 
-@test "start.sh: the Wallos v5.13.1 crontab validates and loses its log redirects" {
+@test "start.sh: the Wallos v6.2.0 crontab validates and loses its log redirects" {
 	start_fn each_job validate_job
 	assert_success
 	assert_line "wallos-start: scheduled '*/2 * * * *' sendverificationemails.php"

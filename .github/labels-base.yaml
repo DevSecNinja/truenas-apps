@@ -51,6 +51,12 @@
   description: Automated APM materialize PR
 - name: todo-to-issue
   color: "0075ca"
+- name: ci-failure
+  color: "d73a4a"
+  description: A workflow on the default branch is failing
+- name: broken-links
+  color: "d93f0b"
+  description: The scheduled link check found broken links
 
 # Uncategorized
 - name: bug

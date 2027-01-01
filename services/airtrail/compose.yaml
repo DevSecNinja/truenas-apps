@@ -231,6 +231,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      # Squid saves netdb.state here hourly; the root filesystem is read-only.
+      - /var/spool/squid:size=8m,uid=65534,gid=65534,mode=0700
     volumes:
       - ./config/squid/squid.conf:/etc/squid/squid.conf:ro
     healthcheck:
@@ -385,7 +387,7 @@ services:
     volumes:
       - ./backups/db-backup:/backup
 
-  # Exposes PostgreSQL metrics only on the isolated backend network for Alloy.
+  # Exposes PostgreSQL metrics only on the isolated backend network for vmagent.
   airtrail-db-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     container_name: airtrail-db-exporter
@@ -418,7 +420,7 @@ services:
       - ALL
     read_only: true
     healthcheck:
-      # The scratch image has no shell or probe binary. Alloy detects exporter
+      # The scratch image has no shell or probe binary. vmagent detects exporter
       # failure through the PostgreSQL scrape target's `up` metric.
       disable: true
 

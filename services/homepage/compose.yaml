@@ -5,7 +5,7 @@ services:
   # files, which are world-readable from the git checkout (644).
 
   homepage:
-    image: ghcr.io/gethomepage/homepage:v2.9.1@sha256:62d91aa40aaa6ce04facb0d378d683f0b1e1b55c5d529153ecf589d87e5fd35e
+    image: ghcr.io/gethomepage/homepage:v2.10.0@sha256:4bc3722255a9265326a963ec0897fd4281a3431f7506e0b4f72dd51187f2242f
     container_name: homepage
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -93,7 +93,31 @@ services:
       - path: ../shared/env/tz.env
     environment:
       - CONTAINERS=1 # Allow access to viewing containers
+      - EVENTS=0 # Image default is 1; Homepage never reads /events
+      - VERSION=0 # Image default is 1; Homepage never reads /version
       - POST=0 # Disallow any POST operations (effectively read-only)
+    # CONTAINERS=1 allows every GET under /containers, including inspect
+    # (/containers/{id}/json), which returns each container's environment and
+    # so every env-delivered secret on the host. Homepage v2.10.0 only lists
+    # containers (service discovery and status, src/utils/docker/status.js)
+    # and reads /containers/{id}/stats when a card's stats are expanded
+    # (src/utils/docker/stats.js). socket-proxy has no flag for that subset,
+    # so this inserts an allow-list as the first HAProxy rule and then runs
+    # the image's own entrypoint on the edited template. It fails closed: if
+    # the template or entrypoint changes shape, the proxy does not start.
+    # tests/socket-proxy/e2e checks the result against a real Docker socket.
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        mkdir -p /run/haproxy
+        awk 'BEGIN { rule = "    http-request deny unless { path,url_dec -m reg -i ^(/v[0-9.]+)?/(_ping|containers/json|containers/[a-zA-Z0-9_.-]+/stats)$$ }" }
+          { print }
+          $$0 == "    bind @@BIND_PROTO@@" { print rule; n++ }
+          END { exit n != 1 }' /templates/haproxy.cfg >/run/haproxy/template.cfg
+        sed 's#/templates/haproxy.cfg#/run/haproxy/template.cfg#' /docker-entrypoint.sh >/run/haproxy/entrypoint.sh
+        grep -q '/run/haproxy/template.cfg' /run/haproxy/entrypoint.sh
+        exec /bin/sh /run/haproxy/entrypoint.sh
     deploy:
       update_config:
         order: start-first
