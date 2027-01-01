@@ -243,6 +243,14 @@ All three services are profile-free. Active Traefik attaches to the stack-owned
 frontend bridge; the other-server override excludes Pocket ID. Init and backup
 use `network_mode: none` with no host-control socket.
 
+Pocket ID uses the client IP for its audit log and sign-in records, so it
+trusts `X-Forwarded-For` only from Traefik. `pocket-id-frontend` is pinned to
+`172.30.100.248/29` (dynamic range `172.30.100.248/30`), Traefik has the static
+`172.30.100.254` on it, and `TRUST_PROXY` lists only that address. The former
+`TRUST_PROXY: "true"` trusted every peer (`0.0.0.0/0`). Keep the subnet,
+Traefik's `ipv4_address` and `TRUST_PROXY` in step;
+`tests/pocket-id/config.bats` checks them.
+
 ### Services
 
 Exact image indexes and reviewed AMD64 identities are recorded once in the

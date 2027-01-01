@@ -84,7 +84,9 @@ services:
           - id.${DOMAINNAME}
       unifi-frontend:
       plex-frontend:
+      # Pocket ID trusts X-Forwarded-For only from this static address.
       pocket-id-frontend:
+        ipv4_address: 172.30.100.254
       metube-frontend:
       memos-frontend:
       trek-frontend:
