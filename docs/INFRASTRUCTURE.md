@@ -2180,7 +2180,7 @@ The cleanup never runs `docker image prune -a` or `docker system prune` (the opt
 At the end of every sync or deploy run, `dccd.sh` writes `deploy-state.json` with `write_deploy_state`. The deploy verifier of the Renovate agent, added in later PRs, reads it to check that a merged update was deployed, its containers recreated and healthy, and to notice when DCCD stops running.
 
 - **Location.** `DCCD_DEPLOY_STATE_FILE`, which defaults to `${BASE_DIR}/.dccd/deploy-state.json`. `.dccd/` is gitignored. The file is replaced atomically (temporary file, then `mv`) with mode 0644.
-- **When.** Both EXIT traps call it, so full runs that report to Gatus and `-a` app-filtered runs are both recorded, failed runs included. A run where nothing changed is recorded too, with result `noop`, so a stale file means DCCD did not run. Decrypt-only (`-d`) and remove (`-R`) runs are not recorded.
+- **When.** Both EXIT traps call it, so full runs that report to Gatus and `-a` app-filtered runs are both recorded, failed runs included. A run where nothing changed is recorded too, with result `noop`, so a stale file means DCCD did not run. Decrypt-only (`-D`) and remove (`-R`) runs are not recorded.
 - **Failures.** A write failure only logs a warning; it never changes the run's exit status.
 
 | Field | Content |
