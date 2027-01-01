@@ -47,7 +47,7 @@ set -euo pipefail
 
 # --- Image references (kept in sync with services/*/compose.yaml) ----------------
 # renovate: datasource=docker depName=docker.io/library/postgres
-POSTGRES_IMAGE="docker.io/library/postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
+POSTGRES_IMAGE="docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8"
 # UniFi Network supports MongoDB from 3.6 up to, but not including, 8.1 (see
 # services/unifi/README.md), and renovate.json5 caps this image below 8.1.
 # Deliberately not in sync with services/unifi/compose.yaml: production stays

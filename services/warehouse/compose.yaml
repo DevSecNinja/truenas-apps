@@ -66,7 +66,7 @@ services:
   # `docker exec`); the `warehouse` owner role and the exporter role are
   # created by config/initdb.
   warehouse-db:
-    image: docker.io/library/postgres:18.7-alpine3.25@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    image: docker.io/library/postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     container_name: warehouse-db
     depends_on:
       warehouse-init:
@@ -124,7 +124,7 @@ services:
   # needs adopting. The inbox is a separate SMB-shared dataset; Compose fails
   # instead of creating the host path when it is missing.
   warehouse-load:
-    image: docker.io/library/postgres:18.7-alpine3.25@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    image: docker.io/library/postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     container_name: warehouse-load
     depends_on:
       warehouse-db:
