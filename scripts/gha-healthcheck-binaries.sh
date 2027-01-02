@@ -8,13 +8,14 @@
 #
 # A CMD test runs its first word. A CMD-SHELL test runs /bin/sh and the first
 # word of each command (split on ; && || | outside quotes); shell builtins and
-# VAR=value prefixes are skipped. A word with $, quotes or backticks can't be
-# checked statically and is reported, as is an image crane can't read (dhi.io
-# needs a login). A bare name is looked up in the usual bin and sbin
+# VAR=value prefixes are skipped. A word with $, quotes or backticks, or a
+# command with a backslash escape, can't be checked statically and is
+# reported, as is an image crane can't read (dhi.io needs a login). A bare
+# name is looked up in the image's PATH and the usual bin and sbin
 # directories, an absolute /bin or /sbin path also under merged /usr.
 set -euo pipefail
 
-BUILTINS=" : . [ [[ cd echo eval exit export false printf read set test true type "
+BUILTINS=" : . [ [[ cd command echo eval exit export false printf read set test true type "
 BIN_DIRS=(bin sbin usr/bin usr/sbin usr/local/bin usr/local/sbin)
 
 # Prints the programs a Compose healthcheck test (JSON) runs, one per line.
@@ -32,12 +33,17 @@ healthcheck_programs() {
         ;;
     CMD-SHELL)
         printf '/bin/sh\n'
+        # Escaped quotes defeat the quote handling below; don't guess.
+        if [[ "${test[*]:1}" == *\\* ]]; then
+            printf '?%s\n' "${test[*]:1}"
+            return
+        fi
         # The sed empties quoted strings before splitting, so an operator inside
         # one (grep -E 'A|B') doesn't split the command.
         while IFS= read -r segment; do
             read -ra words <<<"${segment}"
             for word in "${words[@]}"; do
-                [[ ! "${word}" =~ ^[A-Za-z_][A-Za-z0-9_]*= && "${word}" != exec && "${word}" != command ]] || continue
+                [[ ! "${word}" =~ ^[A-Za-z_][A-Za-z0-9_]*= && "${word}" != exec ]] || continue
                 [[ "${BUILTINS}" != *" ${word} "* ]] || break
                 [[ "${word}" != *[\$\'\"\`]* ]] || word="?${word}"
                 printf '%s\n' "${word}"
@@ -49,22 +55,27 @@ healthcheck_programs() {
     esac
 }
 
-# Succeeds when the file list (paths without a leading /) has PROGRAM.
+# Succeeds when the file list (paths without a leading /) has PROGRAM. A bare
+# name is also looked up in IMAGE_PATH, the image's colon-separated PATH.
 image_has() {
-    local listing="$1" program="$2" dir patterns=()
+    local listing="$1" program="$2" dir patterns=() path_dirs=()
     if [[ "${program}" == /bin/* || "${program}" == /sbin/* ]]; then
         # Merged /usr: /bin/sh is usr/bin/sh behind a bin -> usr/bin symlink.
         patterns=(-e "${program#/}" -e "usr/${program#/}")
     elif [[ "${program}" == /* ]]; then
         patterns=(-e "${program#/}")
     else
-        for dir in "${BIN_DIRS[@]}"; do patterns+=(-e "${dir}/${program}"); done
+        IFS=: read -ra path_dirs <<<"${3:-}"
+        for dir in "${BIN_DIRS[@]}" "${path_dirs[@]}"; do
+            dir="${dir#/}"
+            [[ -z "${dir}" ]] || patterns+=(-e "${dir%/}/${program}")
+        done
     fi
     grep -qxF "${patterns[@]}" "${listing}"
 }
 
 main() {
-    local base file service image program failed=0
+    local base file service image program image_path failed=0
     base="$(git merge-base "${1:-origin/main}" HEAD)"
     # Global, so the EXIT trap still sees it after main returns.
     tmp="$(mktemp -d)"
@@ -78,10 +89,13 @@ main() {
                 echo "::warning::${service}: healthcheck not checked, crane could not read ${image%@*}: $(tail -n1 "${tmp}/crane.err")"
                 continue
             fi
+            # No Compose file here overrides PATH, so the image's own PATH applies.
+            image_path="$(crane config "${image}" 2>/dev/null |
+                jq -r '.config.Env[]? | select(startswith("PATH=")) | ltrimstr("PATH=")' 2>/dev/null)" || image_path=""
             while IFS= read -r program; do
                 if [[ "${program}" == \?* ]]; then
                     echo "::warning::${service}: healthcheck word ${program#\?} can't be checked statically"
-                elif ! image_has "${tmp}/files" "${program}"; then
+                elif ! image_has "${tmp}/files" "${program}" "${image_path}"; then
                     echo "::error::${service}: healthcheck uses ${program}, which is not in ${image%@*}"
                     failed=1
                 else
