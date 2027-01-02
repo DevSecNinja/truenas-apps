@@ -200,18 +200,6 @@
       versioning: "regex:^release-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
     },
     {
-      // DHI re-pushes exact tags often (dhi.io/playwright 1.66.1 got five new
-      // digests in four days). Under the shared rebaseWhen "conflicted", each
-      // re-push rewrote the open docker-gated- branch and restarted its 14-day
-      // pr-cooldown, so candidates such as #1030 (alloy) and #1035 (playwright)
-      // never finished their soak. "never" keeps a candidate's HEAD until it
-      // merges; the next run then proposes the newest version.
-      description: "Freeze dhi.io update candidates while they complete the cooldown",
-      matchDatasources: ["docker"],
-      matchPackageNames: ["dhi.io/**"],
-      rebaseWhen: "never",
-    },
-    {
       description: "Require exact-artifact review for every Pocket ID image update",
       matchDatasources: ["docker"],
       matchFileNames: ["services/pocket-id/compose.yaml"],
@@ -229,8 +217,22 @@
       // floating tags (latest, beta) must not be listed: the custom datasource
       // can't return their digest. Images must also be in the ledger's
       // images.txt, or they get no updates at all (fails closed).
+      // Docker Hardened Images rebuild their version tags in place, and every
+      // rebuild restarted the PR-age cooldown (#1035). The ledger lists them
+      // with rebuilds=soak: each digest soaks 14 days from its first sight and
+      // Renovate gets the newest soaked digest, so a rebuild never restarts it.
+      // Listed by name like the rest: a new dhi.io image stays on the gated
+      // path until it is added here and to the ledger's images.txt.
       description: "Release dates for non-Docker-Hub images from the first-seen ledger",
       matchPackageNames: [
+        "dhi.io/eclipse-mosquitto",
+        "dhi.io/node-exporter",
+        "dhi.io/playwright",
+        "dhi.io/python",
+        "dhi.io/redis",
+        "dhi.io/traefik",
+        "dhi.io/vector",
+        "dhi.io/victoriametrics-vmagent",
         "ghcr.io/italypaleale/traefik-forward-auth",
         "ghcr.io/openclaw/openclaw",
         "ghcr.io/alexta69/metube",
@@ -380,8 +382,8 @@
       // PR so a DNS rollout is one deploy to verify. The 14-day soak and
       // automerge are unchanged; majors (such as AdGuard Home v1) keep their
       // own manually merged PR. adguard-redis (dhi.io) is left out on purpose:
-      // it already has its own docker-gated- PR, and grouping it would remove
-      // its pr-cooldown soak.
+      // it takes its release dates from the first-seen ledger on its own
+      // branch, and the ledger rule keeps it out of groups.
       description: "Update the DNS stack (AdGuard Home and Unbound) in its own PR",
       matchDatasources: ["docker"],
       matchPackageNames: [
