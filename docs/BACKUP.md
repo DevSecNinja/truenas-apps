@@ -1523,7 +1523,9 @@ consumer: the [TREK exporter](services/trek-export.md#how-it-runs).
 ### Restore a Database Dump
 
 For Warehouse, use [Restore Warehouse](#restore-warehouse) instead of this
-generic procedure.
+generic procedure. For Bitwarden, use
+[Restore Bitwarden](services/bitwarden.md#restore-bitwarden), which also
+covers the data-protection key ring the dump depends on.
 
 1. Locate the dump file (locally or download from Azure Blob — see [Layer 3 restore](#restore-from-azure-blob)):
 
@@ -1580,7 +1582,7 @@ generic procedure.
       --archive=/tmp/restore.archive
     ```
 
-    **SQLite** (Home Assistant, Karakeep, Memos) — binary copy via the SQLite
+    **SQLite** (Bitwarden, Home Assistant, Karakeep, Memos) — binary copy via the SQLite
     Online Backup API. The `.sqlite3`/`.db` file is a complete database, not a
     `.dump`, so it can replace the live DB while the application is stopped:
 
@@ -2515,6 +2517,9 @@ backs up the named database engine, not arbitrary files on the volume).
 | Service | Persistent path | Classification | Storage-layer coverage | Notes |
 | - | - | - | - | - |
 | AirTrail | `./data/uploads` | **Critical mutable file state** (airline icons, re-downloaded from upstream, and any custom uploads; small) | vm-pool 3-layer; host verification pending | **Not** included in `airtrail-db-backup`'s PostgreSQL dump. Protected only by the ZFS storage layers; see [AirTrail backup and restore](#airtrail-backup-and-restore). |
+| Bitwarden | `./data/data-protection` | **Critical mutable file state** (ASP.NET Core data-protection key ring) | vm-pool 3-layer | **Not** included in `bitwarden-db-backup`. Without a key ring at least as new as the dump, nobody can log in or decrypt a vault; see [Restore Bitwarden](services/bitwarden.md#restore-bitwarden). |
+| Bitwarden | `./data/attachments` | **Critical mutable file state** (file attachments, including Send files under `attachments/send`) | vm-pool 3-layer | **Not** included in `bitwarden-db-backup`. Keep the live tree and merge in missing files from a snapshot close to the dump; see [Restore Bitwarden](services/bitwarden.md#restore-bitwarden). |
+| Bitwarden | `./data/identity.pfx`, `./data/licenses` | **Critical mutable file state** (IdentityServer signing certificate and license files) | vm-pool 3-layer | **Not** included in `bitwarden-db-backup`. Losing `identity.pfx` signs every client out but loses no vault data. |
 | Bitwarden | `./data/logs` | Regeneratable cache (application logs) | vm-pool 3-layer | Low value; safe to lose. |
 | Dawarich | `./data/public`, `./data/storage` | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos) | vm-pool 3-layer | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site. |
 | Dawarich | `./data/watched` | Regeneratable cache (drop-folder for GPX/import files) | vm-pool 3-layer | Transient — files are typically consumed on import. |
