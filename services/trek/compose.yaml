@@ -76,11 +76,19 @@ services:
     user: "3134:3134" # Reserved svc-app-trek; separate from Pocket ID's 3133.
     # Retain dumb-init but bypass the root-only chown/gosu entrypoint script.
     working_dir: /app/server
+    # TREK logs request paths verbatim, including path tokens, so its output
+    # passes through config/log-redact.sed before Docker stores it. dumb-init
+    # signals the whole process group: node shuts down on SIGTERM, sed ignores
+    # it and drains the pipe to EOF, and bash runs its trap only after the
+    # pipeline ends. pipefail keeps node's exit status as the container's.
     command:
-      - "node"
-      - "--require"
-      - "tsconfig-paths/register"
-      - "dist/index.js"
+      - "bash"
+      - "-c"
+      - |
+        set -o pipefail
+        trap : TERM INT
+        node --require tsconfig-paths/register dist/index.js 2>&1 |
+          { trap '' TERM INT; exec sed -u -E -f /etc/trek-log-redact.sed; }
     env_file:
       - path: ../shared/env/tz.env
     environment:
@@ -108,11 +116,6 @@ services:
       # link-local/metadata addresses stay blocked.
       ALLOW_INTERNAL_NETWORK: "true"
       LOG_LEVEL: info
-    # TREK logs request paths verbatim, including live invite tokens (reviewed
-    # in 5.1.4; no 5.2/5.3 fix noted), and Vector exports container logs
-    # unredacted; discard them like Pocket ID.
-    logging:
-      driver: none
     restart: on-failure:3
     networks:
       - trek-frontend
@@ -126,9 +129,14 @@ services:
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,size=128m
+      # TREK also writes every console line, unredacted, to data/logs/trek.log
+      # (10 MB, 4 rotations). Keep it in memory so it never reaches the dataset,
+      # its snapshots or backups; audit events stay in TREK's database.
+      - /app/data/logs:noexec,nosuid,size=64m,uid=3134,gid=3134,mode=0700
     volumes:
       - ./data/app:/app/data
       - ./data/uploads:/app/uploads
+      - ./config/log-redact.sed:/etc/trek-log-redact.sed:ro
     healthcheck:
       test:
         - CMD
@@ -143,8 +151,8 @@ services:
       retries: 5
       start_period: 60s
     labels:
-      # logging.driver none has no log reader; Vector skips the tail (vector.yaml).
-      - alloy.logs=false
+      # Recreate when config/log-redact.sed changes (config.watch is set on trek-db-backup).
+      - "config.sha256=${CONFIG_HASH:-}"
       - homepage.group=Productivity
       - homepage.name=TREK
       - homepage.icon=sh-trek-light

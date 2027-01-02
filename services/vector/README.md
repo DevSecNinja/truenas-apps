@@ -258,8 +258,8 @@ test on 2026-12-21 confirmed that Vector's own lines now reach VictoriaLogs.
 
 ### Retry Backoff
 
-Pocket ID and TREK use Docker's `none` logging driver, which has no log reader.
-`docker_logs` cannot skip them by label before it tries to tail them.
+A service that logs with Docker's `none` driver, such as Pocket ID, has no
+log reader. `docker_logs` cannot skip it by label before it tries to tail it.
 
 - **Docker** answers with HTTP 501 "configured logging driver does not
     support reading". Vector treats that as permanent: it logs the error once

@@ -468,7 +468,9 @@ These streams still need care before the MCP servers roll out:
     recovery, TREK invites) disable their access logs. A new router with a
     credential in its path must do the same; see
     [Access Log](traefik.md#access-log).
-- **Any container log that prints tokens.**
+- **Any container log that prints tokens.** TREK, for example, redacts path
+    tokens inside its container before Docker stores the line; see
+    [TREK § Log Redaction](trek.md#log-redaction).
 
 ### Logging and Metrics
 

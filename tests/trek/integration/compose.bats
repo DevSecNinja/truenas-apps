@@ -161,8 +161,12 @@ render_trek_compose() {
 	done
 }
 
-@test "compose: app container logs are discarded so path tokens never reach Vector" {
-	assert_compose_value '.services.trek.logging.driver' none
+@test "compose: app output reaches Docker only through redaction and the raw log file stays in memory" {
+	assert_compose_value '.services.trek | has("logging")' false
+	assert_compose_value '[.services.trek.labels[] | select(. == "alloy.logs=false")] | length' 0
+	assert_compose_value '.services.trek.command[0:2] | join(",")' 'bash,-c'
+	assert_compose_value '.services.trek.tmpfs[] | select(test("^/app/data/logs:"))' \
+		'/app/data/logs:noexec,nosuid,size=64m,uid=3134,gid=3134,mode=0700'
 }
 
 @test "compose: native registration is denied ahead of the public router" {
@@ -228,11 +232,12 @@ render_trek_compose() {
 	assert_compose_value '.services."trek-db-backup".mem_limit' '${BACKUP_MEM_LIMIT:-512m}'
 }
 
-@test "compose: app persistence is restricted to data and uploads with a bounded nonexecutable tmpfs" {
+@test "compose: app persistence is restricted to data and uploads with bounded nonexecutable tmpfs mounts" {
 	assert_compose_value '.services.trek.user' '3134:3134'
 	assert_compose_value '.services.trek.volumes | sort | join(",")' \
-		'./data/app:/app/data,./data/uploads:/app/uploads'
-	assert_compose_value '.services.trek.tmpfs | join(",")' '/tmp:noexec,nosuid,size=128m'
+		'./config/log-redact.sed:/etc/trek-log-redact.sed:ro,./data/app:/app/data,./data/uploads:/app/uploads'
+	assert_compose_value '.services.trek.tmpfs | join(",")' \
+		'/tmp:noexec,nosuid,size=128m,/app/data/logs:noexec,nosuid,size=64m,uid=3134,gid=3134,mode=0700'
 	# The only mounted verifier configuration stays read-only, even with a writable backup root.
 	assert_compose_value '.services."trek-db-backup".volumes[] |
     select(test(":/trek-config(:|$)"))' './config:/trek-config:ro'

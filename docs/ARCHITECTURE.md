@@ -1948,7 +1948,10 @@ query strings, but a rejected invitation `token` sits in the path
 App redaction cannot protect that path at the proxy.
 TREK therefore loses public-router access diagnostics, not app `LOG_LEVEL=info`,
 health checks, metrics, or backup receipts; other routers are unchanged.
-The monitoring entrypoint already disables access logs. The
+The monitoring entrypoint already disables access logs. TREK's own console
+output is redacted inside the container before Docker stores it, because
+Vector ships container logs without redaction; see
+[TREK log redaction](services/trek.md#log-redaction). The
 [November 22 synthetic proxy fixture](services/trek.md#november-22-proxy-fixture)
 against `5.1.4` is reported successful; full Docker-provider, production TLS, and real
 native TREK OIDC sign-in were not tested before merge.

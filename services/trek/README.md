@@ -17,6 +17,7 @@ The remaining owner and operational checks are listed under
 | 2026-12-12 | @DevSecNinja: "Image is cleared." (image gate, recorded before the version change). The owner created the dedicated TREK Pocket ID client and stored its credentials through SOPS (`d929d554`). |
 | 2026-12-12 | The user chose `5.3.0` over `5.2.2` after a scan ([adopted release](#adopted-release-530-2026-12-12)), asked to activate TREK in this PR and make it mergeable, and stated "No need to test sign in." Live sign-in checks are optional post-deploy checks. |
 | 2026-12-18 | The Docker host showed `trek`, `airtrail` and `pocket-id` running and healthy on svlnas. |
+| 2026-12-30 | App logs re-enabled through in-container [log redaction](#log-redaction) instead of Docker's `none` driver ([#1879](https://github.com/DevSecNinja/truenas-apps/issues/1879)); built on the agent's recommendation, awaiting owner review. |
 
 ## Why
 
@@ -27,6 +28,7 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 
 - `services/trek/compose.yaml`: init, app, and backup.
 - `services/trek/config/backup.sh`: fail-closed backup verifier.
+- `services/trek/config/log-redact.sed`: app log redaction rules ([Log Redaction](#log-redaction)).
 - `services/traefik/compose.yaml`: joins the external `trek-frontend`, `api-trek`, `api-trek-export` and `api-dawarich` networks.
 - `services/adguard/config/unbound/conf.d/a-records.conf`: `trek.${DOMAINNAME}` A record to `${IP_SVLNAS}`.
 - `services/_bootstrap/compose.yaml`: owns the internal `api-trek` network ([Dawarich integration](#dawarich-integration)).
@@ -100,7 +102,7 @@ flowchart TD
 
 | Service | Image | Isolation |
 | - | - | - |
-| `trek` | `docker.io/mauriceboe/trek:5.3.0` | Direct non-root Node with dumb-init; bypasses root-only chown/gosu startup; read-only root, no capabilities, private `/tmp` |
+| `trek` | `docker.io/mauriceboe/trek:5.3.0` | Direct non-root Node with dumb-init; bypasses root-only chown/gosu startup; read-only root, no capabilities, private `/tmp`, in-memory `/app/data/logs`; console output passes through [log redaction](#log-redaction) |
 | `trek-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | No network; read-only source; writable-root s6 risk conditionally [accepted until 2026-12-22](#temporary-backup-risk-exception-2026-11-22); owner review due |
 | `trek-init` | `docker.io/library/busybox:1.38.0` | Root one-shot; no network; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE` |
 
@@ -141,21 +143,11 @@ the Dawarich add-on has a dedicated [integration path](#dawarich-integration).
 - Only TREK's public router loses those proxy access diagnostics; other routers
     and shared logging are unchanged. The monitoring entrypoint already disables
     access logs.
-- The `trek` container uses `logging: driver: none`, like Pocket ID. The
-    November 22 review of `5.1.4` found that at `LOG_LEVEL=info` TREK logs a
-    rate-limited request's full path, including a still-valid
-    `/api/auth/invite/:token`. Vector ships container logs to the local
-    VictoriaLogs without redaction, where agents can read them through the
-    Victoria MCP servers. The `5.2` and `5.3` release notes mention no fix, and the
-    behaviour was not re-reviewed on `5.3.0`. Disabling Traefik access logs
-    cannot prevent that application leak.
-    The cost is no `docker logs` output or VictoriaLogs application logs for TREK;
-    diagnose with the health check, Gatus, and records TREK keeps under `./data/app`,
-    which stay local. Re-enable only after upstream path-token redaction is verified.
-    The service also carries `alloy.logs=false`, a label that keeps its
-    historical name: Vector skips the container instead of retrying a tail it
-    cannot read, and `tests/vector/config.bats` requires the label (see
-    [Vector § Pipeline and Filters](vector.md#pipeline-and-filters)).
+- TREK's own console output can carry path tokens, which disabling Traefik
+    access logs does not prevent. The `trek` container passes that output
+    through an in-container redaction filter before Docker stores it; see
+    [Log Redaction](#log-redaction). This replaced `logging: driver: none` and
+    the `alloy.logs=false` label on 2026-12-30.
 
 Native TREK OIDC sign-in was not live-tested before merge (user decision
 2026-12-12); the logging change is not a claim of blanket log privacy.
@@ -174,6 +166,178 @@ headers, and IP allowlist, against actual TREK `5.1.4` with synthetic data only.
 
 No host ports were published. This fixture does not validate the full Docker
 provider, production TLS, or a real identity provider; it is historical `5.1.4` evidence.
+
+### Log Redaction
+
+**Status:** Built on the agent's recommendation (owner had not answered D258/D256/D233 yet), awaiting review.
+Issue: [#1879](https://github.com/DevSecNinja/truenas-apps/issues/1879).
+
+Redacting inside the container, rather than in a sidecar or a Vector
+transform, was the agent's choice. Vector ships container logs to the local
+VictoriaLogs without redaction, where agents can read them through the
+Victoria MCP servers. A Vector transform would leave `docker logs`, Dozzle and
+Docker's local JSON log files unredacted, which is why the redaction happens
+before Docker stores anything.
+
+#### Why TREK's Logs Need It
+
+TREK `5.3.1` logs each failed request in
+`server/src/middleware/globalMiddleware.ts`:
+
+- `METHOD path status ms ip=…` at warn for 4xx, and at error with the stack
+    for 5xx;
+- 401 and 403 only at debug;
+- the query and body only at debug, through TREK's own `redact()`.
+
+`req.path` leaves out the query string, but several routes carry a live token
+as a path segment of 32 to 43 characters:
+
+- invitations, `/api/auth/invite/:token` (16-byte hex);
+- share links, `/api/shared/:token`, and trip invite links (24-byte base64url);
+- journey public links;
+- calendar feeds, `/api/feed/trip/:token.ics` and `/api/feed/user/:token.ics`;
+- doc-sync webhooks.
+
+The November 22 review of `5.1.4` found that a rate-limited request's full
+path, including a still-valid invite token, was logged at `LOG_LEVEL=info`.
+Until this change the container therefore logged with Docker's `none` driver,
+which left no `docker logs` output and no VictoriaLogs application logs.
+
+#### How It Works
+
+```mermaid
+flowchart LR
+    DI["dumb-init"] --> SH["bash: pipefail, deferred trap"]
+    SH --> N["node (TREK)"]
+    N -->|"stdout + stderr"| S["sed: log-redact.sed"]
+    S -->|"redacted lines"| D["Docker log driver"]
+    D --> C["docker logs, Dozzle, Vector"]
+    N -->|"raw trek.log"| T["tmpfs /app/data/logs"]
+```
+
+The `trek` command keeps the image's dumb-init entrypoint and runs this
+script with `bash -c`:
+
+```sh
+set -o pipefail
+trap : TERM INT
+node --require tsconfig-paths/register dist/index.js 2>&1 |
+    { trap '' TERM INT; exec sed -u -E -f /etc/trek-log-redact.sed; }
+```
+
+- `2>&1` merges stderr into stdout, and Docker receives only sed's output.
+    `sed -u` writes each line as soon as it is redacted.
+- `set -o pipefail` makes node's exit status the container's.
+- dumb-init sends SIGTERM to the whole process group. node shuts down and
+    keeps logging while it does; sed ignores TERM and INT and drains the pipe
+    to EOF; bash's `trap :` runs only after the pipeline ends. Every last line
+    is flushed, and a clean shutdown still exits `0`.
+- `config/log-redact.sed` is mounted read-only at `/etc/trek-log-redact.sed`.
+
+| Match | Output |
+| - | - |
+| A query string: `?` followed by characters other than whitespace, quotes or angle brackets | `?[REDACTED]` |
+| A run of 32 or more `[A-Za-z0-9_-]` characters or percent-encoded octets (`%66` counts as one) after a `/`, whatever follows it (`.ics`, `;`, `)`); every segment in the line | `/[REDACTED]` |
+| `Bearer <credential>` | `Bearer [REDACTED]` |
+| TREK's `trek_` and `trekoa_` hex token formats, anywhere in a line | `trek_[REDACTED]`, `trekoa_[REDACTED]` |
+
+A redacted request line looks like this:
+
+```text
+[WARN] 2026-12-30T21:00:00.000Z [http 1b9d2c3e] GET /api/auth/invite/[REDACTED] 429 3ms ip=192.0.2.10
+```
+
+TREK also writes every console line, unredacted, to `data/logs/trek.log`
+(10 MB per file, 4 rotated files, per the Audit-Log page of the
+[upstream wiki](https://github.com/liketrek/TREK/wiki)). The image's
+`/app/server/data -> /app/data` symlink resolves that path to
+`/app/data/logs`, inside the persistent `./data/app` mount. A tmpfs at
+`/app/data/logs` (`noexec,nosuid`, `64m`, owned by the app identity, mode
+`0700`) keeps new lines in memory only. They never reach the dataset, ZFS
+snapshots or backups, and a container restart discards them. Audit events stay
+in TREK's database (the admin audit log); only the plain-text file copy is
+ephemeral.
+
+The tmpfs only hides files written before this change; it does not remove
+them. `./data/app/logs/trek.log*` from earlier runs stays on the dataset with
+its raw lines, outside TREK's rotation, so it keeps reaching new snapshots and
+backups until it is removed. Removing it is an owner step after the deploy:
+
+```sh
+sudo rm -f -- /mnt/vm-pool/apps/services/trek/data/app/logs/trek.log*
+```
+
+Snapshots and backups taken before that keep their copies until they age out
+under their normal retention. Destroying them earlier is a separate owner
+decision, because they also hold the database and keys of that recovery point.
+
+dccd recreates `trek` when the rules change: the service carries
+`config.sha256=${CONFIG_HASH:-}`, and `trek-db-backup` sets `config.watch=config`.
+
+#### Limitations
+
+- Docker labels every line `stdout`, because stderr is merged into stdout.
+- Redaction is pattern-based. A token-shaped value outside these shapes
+    passes through, and a non-token name of 32 or more characters in a path
+    is redacted too.
+- Stack traces and error messages are redacted line by line with the same
+    rules.
+- When node dies from a signal, bash prints its own job report (`Killed`
+    and the command line). It carries only the command line, no log content.
+- TREK's correlation tag (the UUID in `[http <uuid>]`) is kept, because it is
+    not path-prefixed.
+- Traefik access-log handling for `trek-rtr` is unchanged; see
+    [Proxy Health and Log Privacy](#proxy-health-and-log-privacy).
+- Upstream path-token redaction would be better. Nothing has been posted
+    upstream, and posting needs the owner's explicit go-ahead.
+
+#### Log Redaction Evidence (2026-12-30)
+
+Offline bats tests:
+
+- `tests/trek/integration/log-redact.bats` runs the sed rules on sample
+    lines: an invite hex token, a feed UUID `.ics`, a base64url share token,
+    adjacent token segments, an OIDC callback query, Bearer, and
+    `trek_`/`trekoa_`. Ordinary lines stay unchanged: trip paths, asset
+    names, stack frames such as `nest-application-context.js`, the startup
+    line, and a `?` followed by a space. It also checks the Compose wiring and
+    runs the real Compose command script with a stub `node`:
+    - exit status `3` propagates;
+    - SIGTERM to the process group, as dumb-init sends it, lets node log while
+        shutting down; sed flushes every last line and the exit status is `0`;
+    - node killed by SIGKILL fails with `137`, and bash appends its "Killed"
+        job report, which carries only the command line.
+- Two mutations each fail the SIGTERM test with exit `143`: removing sed's
+    TERM ignore, and removing bash's deferred trap.
+- `tests/trek/integration/compose.bats` checks that the app has no `logging`
+    override or `alloy.logs=false` label, and checks the command, the
+    read-only `log-redact.sed` mount and the `/app/data/logs` tmpfs. It passes,
+    and so does `tests/vector/config.bats`.
+
+Real image, rootless Podman, on the `mauriceboe/trek:5.3.1` digest pinned in
+Compose:
+
+- The image has `/usr/bin/bash` (GNU bash 5.2.37), `/usr/bin/sed` (GNU sed
+    4.9) and `/usr/bin/dumb-init`.
+- The container ran as `3134:3134`, read-only, with all capabilities dropped
+    and the Compose command script.
+- Requests to an invite token path, a feed UUID `.ics` and a share token
+    returned `404` and were logged at warn as `/api/auth/invite/[REDACTED]`,
+    `/api/feed/trip/[REDACTED].ics` and `/api/shared/[REDACTED]`. None of the
+    three tokens appeared anywhere in the container log.
+- `/app/data/logs` was a tmpfs (`size=65536k`) holding `trek.log` with the
+    raw lines.
+- `podman stop` (SIGTERM through dumb-init) logged, in order, TREK's SIGTERM
+    notice, "HTTP server closed", "[DB] Database connection closed" and
+    "Shutdown complete", and exited `0`.
+- A run in which node failed during bootstrap exited `1` with the full stack
+    streamed.
+- Harness deviation: Podman's `--tmpfs` rejects `uid=` and `gid=`, so the
+    test used `mode=1777,notmpcopyup`. Docker on TrueNAS accepts both; drawio
+    already uses them.
+
+Not tested on the TrueNAS host or end to end through Vector and VictoriaLogs;
+that is a [post-merge check](#post-merge-checks).
 
 ### Dawarich Integration
 
@@ -421,8 +585,8 @@ TREK API key. Owner steps, key scopes and troubleshooting are in
 | Host path | Container path | Recovery role |
 | - | - | - |
 | `./backups/db-backup` | `/backup` | Encrypted SQLite artifacts and SHA1 sidecars |
-| `./config` | `/trek-config:ro` | Git-tracked backup wrapper |
-| `./data/app` | `/app/data`; `/trek-data:ro` in backup | `travel.db`, WAL/SHM, persisted encryption/JWT keys |
+| `./config` | `/trek-config:ro` in backup; `log-redact.sed` at `/etc/trek-log-redact.sed:ro` in the app | Git-tracked backup wrapper and [log redaction](#log-redaction) rules |
+| `./data/app` | `/app/data`; `/trek-data:ro` in backup | `travel.db`, WAL/SHM, persisted encryption/JWT keys; `logs/` is an in-memory tmpfs in the app, never written here |
 | `./data/uploads` | `/app/uploads` | Travel documents, absent from the database dump |
 
 Registry key `trek` declares the `svc-app-trek` account and the
@@ -566,6 +730,8 @@ These items are tracked after merge; none blocks merging PR #954.
 | Real-container retention drill | Done synthetically; optional on host | Real `4.9.2` job removed only the 49-hour pair in the December 12 synthetic run |
 | Post-setup backup | Operator, step 6 | New job `01` receipt and encrypted pair created after setup |
 | Live sign-in, denial, and logout | Optional | Not required (user decision 2026-12-12) |
+| Log redaction on the host | Operator, after the [log redaction](#log-redaction) change merges | Tested with rootless Podman only; check `docker logs trek` and VictoriaLogs for `[REDACTED]` path tokens, and that `/app/data/logs` is a tmpfs |
+| Old `trek.log*` files | Owner, after the log redaction deploy | Remove `./data/app/logs/trek.log*` from the dataset ([Log Redaction](#log-redaction)); older snapshots and backups age out under their retention |
 
 Pocket ID's separate backup exception (**2026-12-21**) covers Pocket ID only.
 Do not rotate `ENCRYPTION_KEY` or `DB_ENC_PASSPHRASE`.
@@ -741,7 +907,7 @@ not exercised; API calls went to the app container directly.
 | Backup | Real `4.9.2` job `01` with this PR's wrapper exited `0` while TREK ran: one new GPG/ZSTD dump plus SHA1, `3134:3134`, mode `0600`; one start, one `Backup 01` zero-exit receipt, one wrapper success message; passphrase absent from logs |
 | Restore | Checksum, decrypt (wrong passphrase rejected), decompress, `integrity_check` ok, zero foreign-key violations, 621 schema objects; fresh `5.3.0` instance on the restored database plus original keys and uploads passed the same access checks |
 | Retention drill | Planted 49-hour and 47-hour pairs plus two aged non-matching decoys, reran the job (exit `0`): only the 49-hour pair was removed |
-| Hardening | UID/GID `3134`, `CapEff`/`CapPrm`/`CapBnd` `0`, `NoNewPrivs` `1`, root write denied, `/tmp` writable tmpfs, memory 1 GiB, PID limit `100`, logging driver `none`, no port bindings |
+| Hardening | UID/GID `3134`, `CapEff`/`CapPrm`/`CapBnd` `0`, `NoNewPrivs` `1`, root write denied, `/tmp` writable tmpfs, memory 1 GiB, PID limit `100`, logging driver `none` (replaced on 2026-12-30 by the [log redaction](#log-redaction) pipeline and an in-memory `/app/data/logs`, tested separately), no port bindings |
 | Cleanup | Seven test containers and three test networks removed; name and label queries empty |
 
 Deviations: health was polled with `podman healthcheck run` because the machine has no
@@ -1112,10 +1278,13 @@ checks under the [adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediat
     of `5.1.4` found info-level error/warn request lines use `req.path`, unlike Pocket's raw-URL behavior.
     Query/body appear only in redacted debug logging; `code`, `token`, and `client_secret` are redacted.
     That review missed path tokens: `req.path` still carries a live `/api/auth/invite/:token`,
-    so the app's container logs are now disabled like Pocket's
-    ([log privacy](#proxy-health-and-log-privacy)). Do not debug real OIDC flows until reviewed.
+    so the app's console output now passes through in-container
+    [log redaction](#log-redaction) before Docker stores it. Do not debug real OIDC flows until reviewed.
     Error stacks may vary: this is not blanket log safety or privacy/ingress acceptance. App
     redaction does not cover Traefik's error access logs, which drop query strings but keep
     path tokens; the router-specific control disables those for TREK.
+- On each TREK upgrade, check the image still ships `bash`, GNU `sed` and
+    `dumb-init`, and that no new route carries a token shorter than 32
+    characters or in a shape [log redaction](#log-redaction) does not match.
 
 [history]: https://github.com/DevSecNinja/truenas-apps/blob/e37798bde88184534ec54d171e27f0ab1a25792b/services/trek/README.md
