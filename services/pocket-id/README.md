@@ -7,10 +7,18 @@ running in production on svlnas at `https://id.${DOMAINNAME}`. Introduced by
 [PR #949](https://github.com/DevSecNinja/truenas-apps/pull/949), tracked in
 [issue #941](https://github.com/DevSecNinja/truenas-apps/issues/941).
 
-Its OIDC clients are [Traefik Forward Auth](#traefik-forward-auth-oidc-client),
-which offers Pocket ID next to Entra ID on svlnas, and the native sign-in of
-[Dozzle](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dozzle/README.md#authentication-and-authorization), AirTrail, Dawarich and
-TREK. Entra remains active; no accounts, credentials, authorization or
+Its OIDC clients:
+
+| Client | Use |
+| - | - |
+| [Traefik Forward Auth](#traefik-forward-auth-oidc-client) | Offers Pocket ID next to Entra ID on svlnas |
+| [Dozzle](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dozzle/README.md#authentication-and-authorization) | Native sign-in |
+| [AirTrail](https://github.com/DevSecNinja/truenas-apps/blob/main/services/airtrail/README.md) | Native sign-in |
+| [Dawarich](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dawarich/README.md) | Native sign-in |
+| [TREK](https://github.com/DevSecNinja/truenas-apps/blob/main/services/trek/README.md) | Native sign-in |
+| [Outline](https://github.com/DevSecNinja/truenas-apps/blob/main/services/outline/README.md#pocket-id-sign-in) | Native sign-in next to Entra ID |
+
+Entra remains active; no accounts, credentials, authorization or
 sessions were migrated from it. App/init adoption is cleared within the
 [adoption review](#current-adoption-review-2026-11-22); the backup has a
 separate, temporary exception.
