@@ -30,7 +30,7 @@ jobs:
       security-events: write
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.12.12"
+      mise-version: "2026.12.13"
       # A failing linter fails the run, not only gitleaks.
       lint-fail-on-error: true
       # The Secret scan caller uploads the gitleaks history (DevSecNinja/.github#677).
@@ -113,7 +113,7 @@ jobs:
           # Only the two tools, pinned in .mise.toml, not the whole toolset.
           install_args: aqua:google/go-containerregistry yq
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.12
+          version: 2026.12.13
 
       - name: Check healthcheck binaries exist in the new images
         if: steps.images.outputs.changed == 'true'
@@ -137,7 +137,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.12
+          version: 2026.12.13
 
       - name: Run dotenv-linter
         run: bash scripts/gha-dotenv-lint.sh
@@ -161,7 +161,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.12
+          version: 2026.12.13
 
       - name: Validate servers.yaml schema
         run: mise exec -- check-jsonschema --schemafile servers.schema.json servers.yaml
