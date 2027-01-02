@@ -176,10 +176,10 @@ To record the numbers every night, add a cron job under
     ```sh
     bash /mnt/vm-pool/apps/scripts/storage-report.sh --growth
     ```
-- **Run As User:** `root`, like the `dccd.sh` job. As `truenas_admin` the
-    script's `sudo zpool`, `zfs` and `docker` calls need passwordless sudo,
-    because cron cannot answer a password prompt.
-- **Schedule:** Daily
+- **Run As User:** `root`. As `truenas_admin` the script's `sudo zpool`,
+    `zfs` and `docker` calls need passwordless sudo, because cron cannot answer
+    a password prompt.
+- **Schedule:** Daily, for example Custom `15 5 * * *` (05:15)
 - Keep **Hide Standard Output** selected and unselect **Hide Standard Error**,
     so only warnings and errors are mailed.
 

@@ -685,9 +685,9 @@ git repo (not VM zvol contents; see the known gap above). Verify new homes,
 including hidden files, are present remotely as described in
 [Personal Home Protection](#personal-home-protection). `iso/` is excluded —
 installer images have no restore value. All content is client-side encrypted
-before upload. The documented TrueNAS cron runs `dccd.sh` every 15 minutes
-with `-f`, so its one-shot database backup containers may run on every forced
-full deployment. The latest successful dumps present when this task starts
+before upload. The documented TrueNAS cron runs a forced `dccd.sh` deployment
+nightly at 00:30, so its one-shot database backup containers run before this
+task. The latest successful dumps present when this task starts
 are included in Cloud Sync.
 
 ---
@@ -1327,8 +1327,9 @@ deployment on TrueNAS.
 The db-backup sidecars run their configured backups and exit. They are started
 by each full `dccd.sh` deployment, so backup cadence follows the administrator's dccd cron
 schedule rather than an intrinsic nightly schedule. The documented TrueNAS
-cron runs every 15 minutes with `-f`, so a one-shot backup may run on every
-forced full deployment. The v4 configuration is intended to produce dumps that are:
+cron jobs force a full deployment nightly at 00:30 and deploy hourly when
+`main` has new commits, so a one-shot backup runs at least once a night and
+again after each merge. The v4 configuration is intended to produce dumps that are:
 
 - Compressed with zstd (gzip for MongoDB — `mongodump --gzip` is invoked directly)
 - SHA1-checksummed
@@ -2757,8 +2758,8 @@ All times are local to the TrueNAS host.
 | 05:00 daily | archive-pool/private → Azure `archive-private` | Cloud Sync (encrypted) |
 | 06:00 daily | archive-pool/content/media → Azure `archive-media` | Cloud Sync (encrypted) |
 | 07:00 daily | archive-pool (catch-all) → Azure `archive-pool` | Cloud Sync (encrypted) |
-| Every 15 minutes with the documented `dccd.sh -f` cron | Database dumps (all 9 covered DBs) | Database backup sidecars |
-| Every 15 minutes with the documented `dccd.sh -f` cron | TREK trip export to `services/trek-export/data/export` | Labelled one-shot job |
+| 00:30 daily, and after each merge (documented `dccd.sh` cron jobs) | Database dumps (all 9 covered DBs) | Database backup sidecars |
+| 00:30 daily, and after each merge (documented `dccd.sh` cron jobs) | TREK trip export to `services/trek-export/data/export` | Labelled one-shot job |
 | Every 24h (Gateway-scheduled) | OpenClaw encrypted archive to `./backups` | OpenClaw native backup |
 | 04:00 weekly (Sat) | Automated tiredofit v4 restore cycle (all DB types) | GitHub Actions |
 

@@ -476,11 +476,11 @@ Creating the cron job is an owner step. In the TrueNAS UI, open **System → Adv
 | Description | `TrueNAS health report` |
 | Command | `bash /mnt/vm-pool/apps/scripts/truenas-health-report.sh` |
 | Run As User | `root` |
-| Schedule | Custom `15 6 * * *` (daily at 06:15) |
+| Schedule | Custom `0 5 * * *` (daily at 05:00, an example) |
 | Hide Standard Output | Selected |
 | Hide Standard Error | Unselected |
 
-Cron must not hide standard error; see [Architecture § Shell Script Logging](ARCHITECTURE.md#shell-script-logging). The cron job config is not in Git, so re-create it after a rebuild; see [Disaster Recovery § Step 11](DISASTER-RECOVERY.md#step-11-re-enable-the-cron-job).
+Cron must not hide standard error; see [Architecture § Shell Script Logging](ARCHITECTURE.md#shell-script-logging). The cron job config is not in Git, so re-create it after a rebuild; see [Disaster Recovery § Step 11](DISASTER-RECOVERY.md#step-11-re-create-the-cron-jobs).
 
 ## UID/GID Allocation
 

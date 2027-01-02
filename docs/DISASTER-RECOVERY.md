@@ -368,34 +368,65 @@ docker ps --format "table {{.Names}}\t{{.Status}}"
 
 ---
 
-## Step 11: Re-enable the Cron Job
+## Step 11: Re-create the Cron Jobs
 
-Add a TrueNAS cron job for continuous deployment:
+The cron jobs live in the TrueNAS configuration, not in Git. Add them under
+**System → Advanced Settings → Cron Jobs**. The schedules below are examples.
 
-- **Command:**
-    ```sh
-    bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -f -k /mnt/vm-pool/apps/age.key
-    ```
-- **Run As User:** `root`
-- **Schedule:** Every 15 minutes
-- Unselect **Hide Standard Output** and **Hide Standard Error** for troubleshooting
+Two jobs run continuous deployment. Both run as `truenas_admin`, which owns the
+repository checkout. A root run would leave root-owned files in `.git` that
+later runs as `truenas_admin` cannot overwrite, and plain `git` as root refuses
+the checkout as "dubious ownership" (`dccd.sh` passes `safe.directory` only to
+its own `git` calls). `dccd.sh` reads the Age key from `<-d path>/age.key` by
+default, so the commands need no `-k`.
 
-Because this command includes `-f`, each run is a forced full deployment and
-may start every one-shot database backup job. Backup cadence therefore follows
-this 15-minute dccd schedule; each job's 48-hour retention bounds its stored
-backup count.
+Before enabling them, give `truenas_admin` passwordless sudo for the two
+commands `dccd.sh` runs through `sudo`: under **Credentials → Users →
+truenas_admin → Edit**, add `/usr/bin/docker` and
+`/usr/bin/cat /root/.docker/config.json` to **Allowed sudo commands with no
+password**. Cron cannot answer a password prompt, so a manual run that asks for
+the password once does not prove the jobs will work.
 
-Add a second cron job for the nightly
-[TrueNAS health report](INFRASTRUCTURE.md#truenas-health-report):
+| Setting | Hourly deploy | Nightly forced deploy |
+| - | - | - |
+| Command | `bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -q` | `bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -f -p -B` |
+| Run As User | `truenas_admin` | `truenas_admin` |
+| Schedule | Hourly (`0 * * * *`) | Custom `30 0 * * *` (daily at 00:30) |
+| Hide Standard Output | Selected | Selected |
+| Hide Standard Error | Selected | Selected |
 
-- **Description:** `TrueNAS health report`
-- **Command:**
-    ```sh
-    bash /mnt/vm-pool/apps/scripts/truenas-health-report.sh
-    ```
-- **Run As User:** `root`
-- **Schedule:** Custom `15 6 * * *` (daily at 06:15)
-- Select **Hide Standard Output** and unselect **Hide Standard Error**
+The hourly job deploys every app when `main` has new commits and does nothing
+otherwise (`-q` keeps it silent then). The nightly job forces a full deployment
+(`-f`), prunes unused images (`-p`) and runs the backup freshness check (`-B`).
+Every deployment starts the one-shot database backup jobs, so backups run at
+least once a night and again after each merge; each job's 48-hour retention
+bounds its stored backup count.
+
+Both DCCD jobs hide standard error as well, an exception to
+[Shell Script Logging](ARCHITECTURE.md#shell-script-logging): `dccd.sh` writes
+its log messages to the journal, which Vector ships to VictoriaLogs
+([DCCD queries](QUERIES.md#dccd)), and it reports a failed deployment to
+Gatus, which alerts. Showing standard error would mail warnings from routine
+runs several times a day. The journal holds only those log messages, not the
+raw standard error of every command (a failed `git fetch`, for example, logs
+a generic error there). When the journal does not explain a failure, rerun
+the same command by hand as `truenas_admin` to see the full output.
+
+Two daily reports run as `root` and keep standard error visible, so only their
+warnings and errors are mailed:
+
+| Setting | TrueNAS health report | Storage report |
+| - | - | - |
+| Description | `TrueNAS health report` | `Storage report` |
+| Command | `bash /mnt/vm-pool/apps/scripts/truenas-health-report.sh` | `bash /mnt/vm-pool/apps/scripts/storage-report.sh --growth` |
+| Run As User | `root` | `root` |
+| Schedule | Custom `0 5 * * *` (daily at 05:00) | Custom `15 5 * * *` (daily at 05:15) |
+| Hide Standard Output | Selected | Selected |
+| Hide Standard Error | Unselected | Unselected |
+
+See [TrueNAS Health Report](INFRASTRUCTURE.md#truenas-health-report) and
+[Troubleshooting § Storage](TROUBLESHOOTING.md#storage) for what each one
+records.
 
 ---
 
@@ -424,5 +455,6 @@ Use this as a quick reference:
 - [ ] Create TrueNAS Custom App entries in the UI (`_bootstrap` first, Traefik last)
 - [ ] Run the CD script to validate
 - [ ] Verify all containers are healthy
-- [ ] Re-enable the cron job for continuous deployment
-- [ ] Re-create the TrueNAS health report cron job
+- [ ] Give `truenas_admin` passwordless sudo for `/usr/bin/docker` and `/usr/bin/cat /root/.docker/config.json`
+- [ ] Re-create the hourly and nightly DCCD cron jobs (as `truenas_admin`)
+- [ ] Re-create the TrueNAS health report and storage report cron jobs (as `root`)

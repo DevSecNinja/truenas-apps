@@ -463,14 +463,14 @@ Run these steps on `svlnas` after PR #954 merges, with the aliases from
 Without a Compose profile, raw Compose or generic dccd outside TrueNAS mode
 would start TREK before its dataset exists; use only the sequence below.
 
-Between merge and rollout, the scheduled DCCD cron job (forced, `-f`) pulls the
+Between merge and rollout, the hourly DCCD cron job pulls the
 merge and redeploys Traefik, which now references the external `trek-frontend`
 network. That network exists only after the TREK Custom App starts. DCCD skips
 the not-yet-created TREK app and records a Traefik deploy failure ("declared as
 external, but could not be found") without stopping other apps. Compose aborts
 before recreating Traefik, and the running Traefik keeps serving. To avoid
-repeated failure alerts, either pause the scheduled DCCD job before merging and
-resume it after step 4 (`dccd-all`), or run steps 1-4 promptly after merging.
+repeated failure alerts, either pause both scheduled DCCD jobs (hourly and
+nightly) before merging and resume them after step 4 (`dccd-all`), or run steps 1-4 promptly after merging.
 This is an operational choice, not a merge blocker.
 
 1. Pull and decrypt, limited to TREK:
