@@ -45,6 +45,24 @@ valid_init_env() {
         printf '%s=set\n' "${name}"
     done
     printf 'SURE_REDIS_PASSWORD=0123abcd\n'
+    printf 'DB_ENC_PASSPHRASE=set\n'
+}
+
+# Runs the sure-db-backup identity pre-command with stub grep/id/addgroup/
+# adduser. $1: whether the identity exists (true/false); $2/$3: the UID and
+# GID that id reports. Stub calls are appended to ${BATS_TEST_TMPDIR}/calls.
+run_backup_identity() {
+    local bin="${BATS_TEST_TMPDIR}/bin" name
+    mkdir -p "${bin}"
+    for name in grep addgroup adduser; do
+        printf '#!/bin/sh\necho "%s $*" >>"%s/calls"\n[ "%s" != grep ] || [ "%s" = true ]\n' \
+            "${name}" "${BATS_TEST_TMPDIR}" "${name}" "$1" >"${bin}/${name}"
+    done
+    printf '#!/bin/sh\necho "id $*" >>"%s/calls"\ncase "$1" in -u) echo %s ;; -g) echo %s ;; *) [ "%s" = true ] ;; esac\n' \
+        "${BATS_TEST_TMPDIR}" "$2" "$3" "$1" >"${bin}/id"
+    chmod +x "${bin}"/*
+    run env -i PATH="${bin}:/usr/bin:/bin" sh -c \
+        "$(yq -r '.services."sure-db-backup".environment.CONTAINER_INIT_PRE_COMMAND' "${COMPOSE}")"
 }
 
 @test "web and worker run the same pinned image as svc-app-sure with a read-only root" {
@@ -130,7 +148,7 @@ traefik.http.routers.sure-monitor.middlewares=chain-no-auth@file'
     local -a base env_args
     local name value
     mapfile -t base < <(valid_init_env)
-    for name in SURE_SECRET_KEY_BASE SURE_AR_ENCRYPTION_PRIMARY_KEY SURE_OIDC_CLIENT_SECRET; do
+    for name in SURE_SECRET_KEY_BASE SURE_AR_ENCRYPTION_PRIMARY_KEY SURE_OIDC_CLIENT_SECRET DB_ENC_PASSPHRASE; do
         for value in "" CHANGE_ME GENERATE; do
             env_args=("${base[@]/#${name}=set/${name}=${value}}")
             run_init_secret_check "${env_args[@]}"
@@ -155,6 +173,51 @@ traefik.http.routers.sure-monitor.middlewares=chain-no-auth@file'
         assert_equal "$(yq -r ".services.\"${service}\".depends_on.\"sure-init\".condition" "${COMPOSE}")" \
             "service_completed_successfully"
     done
+}
+
+@test "sure-db-backup writes one encrypted ZSTD dump per deploy after the web app is healthy" {
+    local backup='.services."sure-db-backup"'
+    assert_equal "$(yq -r "${backup}.depends_on.sure.condition" "${COMPOSE}")" "service_healthy"
+    assert_equal "$(yq -r "${backup}.command | join(\",\")" "${COMPOSE}")" "backup-now"
+    assert_equal "$(yq -r "${backup}.restart" "${COMPOSE}")" "no"
+    assert_equal "$(yq -r "${backup}.networks | join(\",\")" "${COMPOSE}")" "sure-backend"
+    assert_equal "$(yq -r "${backup}.volumes | join(\",\")" "${COMPOSE}")" "./backups/db-backup:/backup"
+    run yq -r "${backup}.environment | to_entries | map(select(.key | test(\"^(MODE|MANUAL_RUN_FOREVER|DEFAULT_.*|DB01_.*|DBBACKUP_.*|ENABLE_NOTIFICATIONS)\$\"))) | sort_by(.key) | .[] | .key + \"=\" + .value" "${COMPOSE}"
+    assert_output 'DB01_HOST=sure-db
+DB01_NAME=sure
+DB01_PASS=${SURE_DB_PASSWORD}
+DB01_PORT=5432
+DB01_TYPE=pgsql
+DB01_USER=sure
+DBBACKUP_GROUP=surebackup
+DBBACKUP_USER=surebackup
+DEFAULT_CHECKSUM=SHA1
+DEFAULT_CLEANUP_TIME=2880
+DEFAULT_COMPRESSION=ZSTD
+DEFAULT_ENCRYPT=TRUE
+DEFAULT_ENCRYPT_PASSPHRASE=${DB_ENC_PASSPHRASE}
+ENABLE_NOTIFICATIONS=FALSE
+MANUAL_RUN_FOREVER=FALSE
+MODE=MANUAL'
+}
+
+@test "the backup identity pre-command creates a missing surebackup as 3151:3151" {
+    run_backup_identity false 3151 3151
+    assert_success
+    run cat "${BATS_TEST_TMPDIR}/calls"
+    assert_line 'addgroup -g 3151 surebackup'
+    assert_line 'adduser -D -H -u 3151 -G surebackup surebackup'
+}
+
+@test "the backup identity pre-command keeps an exact existing identity and rejects another UID" {
+    run_backup_identity true 3151 3151
+    assert_success
+    run grep -c '^add' "${BATS_TEST_TMPDIR}/calls"
+    assert_output 0
+    rm -f "${BATS_TEST_TMPDIR}/calls"
+    run_backup_identity true 1000 3151
+    assert_failure 1
+    assert_output --partial "Invalid Sure backup identity"
 }
 
 @test "every generated secret is SOPS-encrypted" {

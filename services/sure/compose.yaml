@@ -7,7 +7,8 @@
 # record in #1845).
 #
 # Persistent state:
-#   ./data/db       PostgreSQL (database; backup sidecar follows in #1845 layer 2)
+#   ./data/db       PostgreSQL (database; encrypted dumps by sure-db-backup
+#                   in ./backups/db-backup)
 #   ./data/storage  uploaded statements and attachments (critical mutable file
 #                   state; ZFS snapshots)
 # Redis holds only the Sidekiq queue and the Rails cache (no persistence).
@@ -94,7 +95,8 @@ services:
           "$${SURE_AR_ENCRYPTION_DETERMINISTIC_KEY:-}" \
           "$${SURE_AR_ENCRYPTION_KEY_DERIVATION_SALT:-}" \
           "$${SURE_OIDC_CLIENT_ID:-}" \
-          "$${SURE_OIDC_CLIENT_SECRET:-}"; do
+          "$${SURE_OIDC_CLIENT_SECRET:-}" \
+          "$${DB_ENC_PASSPHRASE:-}"; do
           if [ -z "$${value}" ] || [ "$${value}" = "CHANGE_ME" ] || [ "$${value}" = "GENERATE" ]; then
             echo "ERROR: Sure secrets contain an empty, CHANGE_ME or GENERATE value" >&2
             exit 1
@@ -379,6 +381,66 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+
+  # One encrypted dump per full dccd deployment, after the web app is healthy
+  # (its db:prepare has migrated the schema). The s6-overlay image starts as
+  # root, then runs the job as the image-local surebackup (3151) identity.
+  sure-db-backup:
+    image: docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
+    container_name: sure-db-backup
+    depends_on:
+      sure:
+        condition: service_healthy
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    command:
+      - "backup-now"
+    environment:
+      # svc-app-sure (3151). This compatibility image ignores the legacy
+      # USER_DBBACKUP/GROUP_DBBACKUP variables, so a named image-local
+      # identity is created and asserted before the supervisor starts.
+      DBBACKUP_USER: surebackup
+      DBBACKUP_GROUP: surebackup
+      CONTAINER_INIT_PRE_COMMAND: >-
+        if ! grep -q '^surebackup:' /etc/group; then
+          addgroup -g 3151 surebackup || exit 1;
+        fi;
+        if ! id surebackup >/dev/null 2>&1; then
+          adduser -D -H -u 3151 -G surebackup surebackup || exit 1;
+        fi;
+        if [ "$(id -u surebackup)" != 3151 ] || [ "$(id -g surebackup)" != 3151 ]; then
+          echo "ERROR: Invalid Sure backup identity" >&2; exit 1;
+        fi
+      CONTAINER_NAME: sure-db-backup
+      CONTAINER_ENABLE_MONITORING: "FALSE"
+      CONTAINER_ENABLE_SCHEDULING: "FALSE"
+      CHECK_NEW_VERSION: "FALSE"
+      STATS_ENABLED: "FALSE"
+      MODE: MANUAL
+      MANUAL_RUN_FOREVER: "FALSE"
+      ENABLE_NOTIFICATIONS: "FALSE"
+      DEFAULT_CHECKSUM: SHA1
+      DEFAULT_COMPRESSION: ZSTD
+      DEFAULT_CLEANUP_TIME: "2880"
+      DEFAULT_ENCRYPT: "TRUE"
+      DEFAULT_ENCRYPT_PASSPHRASE: ${DB_ENC_PASSPHRASE}
+      DB01_TYPE: pgsql
+      DB01_HOST: sure-db
+      DB01_NAME: sure
+      DB01_USER: sure
+      DB01_PORT: "5432"
+      DB01_PASS: ${SURE_DB_PASSWORD}
+    restart: "no"
+    networks:
+      - sure-backend
+    mem_limit: ${BACKUP_MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    volumes:
+      - ./backups/db-backup:/backup
 
 networks:
   # Internal: Sure has no direct internet route. Traefik joins it for the

@@ -1052,7 +1052,7 @@ database sidecars' 48-hour cleanup policy.
 ## Application-Level Database Backups
 
 The following stateful databases have application-consistent backup sidecars
-in their compose files today. AirTrail, Dawarich, Pocket ID, TREK, and Warehouse use
+in their compose files today. AirTrail, Dawarich, Pocket ID, Sure, TREK, and Warehouse use
 `docker.io/nfrastack/db-backup:4.9.2`; the other stacks currently use
 `tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
@@ -1076,7 +1076,10 @@ coverage is not yet verified. Warehouse's sidecar starts only after
 deployment's backup and the `-B` check reports it as missing or stale. Started
 on its own, the sidecar waits up to 15 minutes for the loader's advisory lock
 `727500101`, then fails; see
-[Backup Ordering](services/warehouse.md#backup-ordering).
+[Backup Ordering](services/warehouse.md#backup-ordering). Sure's sidecar is
+configured for post-merge deployment; its
+[evidence is synthetic](services/sure.md#synthetic-evidence), and host
+coverage is not yet verified.
 
 | Service | Database | Backup sidecar | Image family | Encryption | Output path |
 | - | - | - | - | - | - |
@@ -1090,6 +1093,7 @@ on its own, the sidecar waits up to 15 minutes for the loader's advisory lock
 | Memos | SQLite | `memos-db-backup` | tiredofit v4 | GPG | `services/memos/backups/db-backup/` |
 | Outline | PostgreSQL | `outline-db-backup` | tiredofit v4 | GPG | `services/outline/backups/db-backup/` |
 | Pocket ID | SQLite | `pocket-id-db-backup` | nfrastack 4.9.2 | GPG | `services/pocket-id/backups/db-backup/` |
+| Sure | PostgreSQL | `sure-db-backup` | nfrastack 4.9.2 | GPG | `services/sure/backups/db-backup/` |
 | TREK | SQLite | `trek-db-backup` | nfrastack 4.9.2 | GPG | `services/trek/backups/db-backup/` |
 | Unifi | MongoDB | `unifi-db-backup` | tiredofit v4 | GPG | `services/unifi/backups/db-backup/` |
 | Warehouse | PostgreSQL | `warehouse-db-backup` | nfrastack 4.9.2 | GPG | `services/warehouse/backups/db-backup/` |
@@ -2527,6 +2531,7 @@ backs up the named database engine, not arbitrary files on the volume).
 | Karakeep | `./data/meilisearch` | Regeneratable cache (full-text search index) | vm-pool 3-layer | **Not** included in `karakeep-db-backup`; the search index can be regenerated. |
 | Memos | — (none beyond the covered database) | N/A | N/A | Memos 0.30 defaults attachment storage to SQLite blobs, so `memos-db-backup` already covers attachments — see the [Memos README](services/memos.md#database-backup). |
 | Outline | `./data/data` (`FILE_STORAGE=local`) | **Critical mutable file state** (uploaded document attachments/images) | vm-pool 3-layer | **Not** included in `outline-db-backup`'s PostgreSQL dump — attachments are stored as local files, referenced by URL from the database, not as DB blobs. |
+| Sure | `./data/storage` | **Critical mutable file state** (Active Storage uploads: imported statements and attachments) | vm-pool 3-layer; host verification pending | **Not** included in `sure-db-backup`'s PostgreSQL dump. Protected only by the ZFS storage layers; see [Sure database backup](services/sure.md#database-backup). |
 | TREK | `./data/app` (key material beside `travel.db`, such as the original JWT/encryption key files) | **Critical mutable file state** (persisted keys) | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore the original keys with the database from the same [coordinated recovery point](#trek-coverage-and-restore); do not rotate `ENCRYPTION_KEY`. |
 | TREK | `./data/uploads` | **Critical mutable file state** (trip files, attachments, and avatars uploaded to TREK) | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore from the same [coordinated recovery point](#trek-coverage-and-restore) as the database. |
 | Unifi | `./data/config` | **Critical mutable file state** (controller runtime config, SSH host keys, cert store) | vm-pool 3-layer | **Not** included in `unifi-db-backup`'s MongoDB dump. |
@@ -2557,8 +2562,6 @@ datasets are tracked separately under [Retained Arr State](#retained-arr-state).
 | OpenClaw | `./mcp` | Regeneratable cache (locked Karakeep MCP server install) | No | vm-pool 3-layer | Reinstalled from the tracked lockfile by `openclaw-mcp-install`; no backup needed. Gitignored; ZFS snapshots of the OpenClaw dataset cover it anyway. See the [OpenClaw README](services/openclaw.md#karakeep-access-read-only). |
 | Plex | `./data/config` (`com.plexapp.plugins.library.db`) | **Database** | **No — high-confidence gap** | vm-pool 3-layer | Plex's central SQLite library database (watch history, metadata, collections) is well documented by Plex support. |
 | Plex | `./backups` (Plex's own "Scheduled Tasks" backup dir) | Application-native backup (Plex's own periodic database-backup task) | No | vm-pool 3-layer | A genuine extra protection layer configured in Plex's own UI (see the [Plex README](services/plex.md)), but it is not independent of the host — same vm-pool dataset, not encrypted or restore-tested here. |
-| Sure | `./data/db` | **Database** (PostgreSQL) | **No.** The encrypted `sure-db-backup` sidecar is #1845 layer 2 | vm-pool 3-layer; host verification pending | Rollout rule: layer 1 has no database backup; use synthetic data only until layer 2 merges. See [Sure](services/sure.md#persistent-state). |
-| Sure | `./data/storage` | **Critical mutable file state** (Active Storage uploads: imported statements and attachments) | No | vm-pool 3-layer; host verification pending | Covered by the ZFS storage layers; a future `sure-db-backup` dump covers only `sure-db`. |
 | Traefik | `./data/acme` | Critical mutable file state (ACME/Let's Encrypt certificates and private keys) | No | vm-pool 3-layer | Automatically re-obtainable from Let's Encrypt, but subject to rate limits and a brief downtime window during reissuance — not zero-cost to lose. |
 | TREK exporter | `./data/export` | Derived export (JSON, Markdown, GPX, ICS), regenerable while the trips exist in TREK; `_deleted/` tombstones are **critical mutable file state** | Is itself a backup artifact: labelled one-shot job (`dccd.backup=oneshot`), fail-closed, atomic writes | vm-pool 3-layer | Implemented, first deployment pending. `_deleted/` keeps the last copy of trips deleted in TREK and is never regenerated or purged automatically; see the [TREK exporter](services/trek-export.md#persistent-state). |
 | TREK exporter | `./data/state` | Informational state (`manifest.json`, `last-run.json`) | No | vm-pool 3-layer | Losing it loses nothing: the exporter rebuilds its view from the trip ids in `./data/export`. |
