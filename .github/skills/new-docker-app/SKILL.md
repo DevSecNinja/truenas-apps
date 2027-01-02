@@ -363,6 +363,11 @@ For a TrueNAS-hosted app, add a schema-valid `apps.<app>` entry to
 - `admin_group_member`: whether the TrueNAS administrator needs auxiliary
   membership in the app group
 
+An app stack whose extra container needs its own UID declares it in the
+optional `extra_accounts` list (`account_name`, `account_id`) of the app's
+entry instead of a second registry key. Its UID/GID must be unique across the
+registry and recorded in `docs/INFRASTRUCTURE.md`.
+
 Set `admin_group_member: true` only when the TrueNAS administrator needs access
 to app-owned runtime paths. Use `false` for simple apps without that
 requirement. The helper reads the entry dynamically, and its supported-app

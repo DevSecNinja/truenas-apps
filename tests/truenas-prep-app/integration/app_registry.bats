@@ -101,13 +101,75 @@ teardown() {
 @test "load_app_config: registered service account names and IDs are unique" {
   local field
   for field in account_name account_id; do
+    # Extra accounts share the namespace and ID range of the app accounts.
     run jq -c --arg field "${field}" \
-      '[.apps[] | .[$field]] | group_by(.) | map(select(length > 1) | .[0])' \
+      '[.apps[] | ., (.extra_accounts // [])[] | .[$field]] |
+        group_by(.) | map(select(length > 1) | .[0])' \
       "${TEST_REPO_ROOT}/truenas-apps.json"
 
     assert_success
     assert_output "[]"
   done
+}
+
+@test "load_app_config: loads the OpenClaw ops-watch extra account" {
+  set -e
+  load_app_config "openclaw"
+
+  assert_equal "${EXTRA_ACCOUNT_NAMES[*]}" "svc-app-ops-watch"
+  assert_equal "${EXTRA_ACCOUNT_IDS[*]}" "3153"
+
+  load_app_config "memos"
+
+  assert_equal "${#EXTRA_ACCOUNT_NAMES[@]}" "0"
+}
+
+@test "load_app_config: rejects invalid extra accounts" {
+  local row extras expected
+  local -a cases=(
+    '{}|Invalid extra_accounts for memos'
+    '[{"account_name":"svc-app-x","account_id":3150,"admin_group_member":true}]|Invalid extra_accounts for memos'
+    '[{"account_name":"svc-app-x","account_id":"3150"}]|Invalid extra_accounts for memos'
+    '[{"account_name":"ops-watch","account_id":3150}]|Invalid extra account name for memos: ops-watch'
+    '[{"account_name":"svc-app-x","account_id":3200}]|Invalid extra account ID for memos'
+    '[{"account_name":"svc-app-memos","account_id":3150}]|Duplicate account name for memos: svc-app-memos'
+    '[{"account_name":"svc-app-x","account_id":3129}]|Duplicate account ID for memos: 3129'
+    '[{"account_name":"svc-app-x","account_id":3150},{"account_name":"svc-app-y","account_id":3150}]|Duplicate account ID for memos: 3150'
+    '[{"account_name":"svc-app-x\t3150\nsvc-app-y","account_id":3151}]|Invalid extra account name for memos'
+  )
+
+  set -e
+  for row in "${cases[@]}"; do
+    extras="${row%|*}"
+    expected="${row##*|}"
+    write_test_app_manifest "memos" "svc-app-memos" "3129" "false"
+    jq --argjson extras "${extras}" '.apps.memos.extra_accounts = $extras' \
+      "${TEST_REPO_ROOT}/truenas-apps.json" >"${TEST_TMPDIR}/apps.json"
+    cp "${TEST_TMPDIR}/apps.json" "${TEST_REPO_ROOT}/truenas-apps.json"
+
+    run load_app_config "memos"
+
+    assert_failure
+    assert_output --partial "${expected}"
+  done
+}
+
+@test "ensure_extra_accounts: provisions each extra account and restores the app account" {
+  set -e
+  ensure_group() { printf 'group %s %s\n' "${ACCOUNT_NAME}" "${ACCOUNT_ID}"; GROUP_API_ID=99; }
+  ensure_user() { printf 'user %s %s %s\n' "${ACCOUNT_NAME}" "${ACCOUNT_ID}" "${ACCOUNT_FULL_NAME}"; }
+  load_app_config "openclaw"
+  GROUP_API_ID=41
+
+  run ensure_extra_accounts
+
+  assert_success
+  assert_output $'group svc-app-ops-watch 3153\nuser svc-app-ops-watch 3153 Service account for openclaw (ops-watch)'
+
+  ensure_extra_accounts >/dev/null
+
+  assert_equal "${ACCOUNT_NAME}|${ACCOUNT_ID}|${GROUP_API_ID}" "svc-app-openclaw|3127|41"
+  assert_equal "${ACCOUNT_FULL_NAME:-unset}" "unset"
 }
 
 @test "load_app_config: advanced aliases, shared identities and non-app directories remain excluded" {
@@ -218,4 +280,19 @@ teardown() {
   for app in "${registered_apps[@]}"; do
     refute_line "  ${app}"
   done
+}
+
+@test "main's account steps reach the extra accounts under errexit when admin membership is off" {
+  # Regression: a bare `return` after the admin-membership guard returned 1,
+  # so `set -e` stopped main before the extra accounts and the dataset.
+  run bash -c '
+    set -euo pipefail
+    source "$1"
+    ADMIN_GROUP_MEMBER=false
+    ensure_admin_membership
+    echo reached
+  ' _ "${TEST_PROJECT_ROOT}/scripts/truenas-prep-app.sh"
+
+  assert_success
+  assert_output "reached"
 }

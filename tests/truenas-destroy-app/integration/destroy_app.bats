@@ -495,3 +495,38 @@ YAML
   refute_output --partial "custom_app:"
   assert_output --partial "dataset: Destroy dataset"
 }
+
+@test "purge: also deletes the extra accounts after the app account" {
+  printf '3153' >"${MOCK_STATE}/extra-user.exist"
+  touch "${MOCK_STATE}/extra-group.exist"
+  ANSWERS=$'openclaw\ny\ny\ntank/services/openclaw\nsvc-app-openclaw\ny\nsvc-app-ops-watch\ny' \
+    run_destroy --purge --accept-data-loss openclaw
+  assert_success
+  assert_output --partial "extra_account_1      done"
+  assert_output --partial "extra_group_1        done"
+  local group extra_user extra_group
+  group="$(call_line '^midclt call group.delete 41')"
+  extra_user="$(call_line '^midclt call user.delete 56')"
+  extra_group="$(call_line '^midclt call group.delete 42')"
+  [ "${group}" -lt "${extra_user}" ]
+  [ "${extra_user}" -lt "${extra_group}" ]
+}
+
+@test "purge: an extra account keeps the dataset prerequisite" {
+  printf '3153' >"${MOCK_STATE}/extra-user.exist"
+  touch "${MOCK_STATE}/extra-group.exist"
+  ANSWERS=$'openclaw\ny\ny\nnope\nsvc-app-openclaw\ny\nsvc-app-ops-watch\ny' \
+    run_destroy --purge --accept-data-loss openclaw
+  assert_failure 2
+  assert_output --partial "extra_account_1      skipped (dataset not done)"
+  assert_output --partial "extra_group_1        skipped (dataset not done)"
+  run grep -cE '^midclt call (user|group)\.delete (56|42)' "${MOCK_LOG}/all.calls"
+  assert_output 0
+}
+
+@test "purge: refuses an extra account whose UID differs from the registry" {
+  printf '3999' >"${MOCK_STATE}/extra-user.exist"
+  run_destroy --dry-run --purge openclaw
+  assert_failure 1
+  assert_output --partial "User svc-app-ops-watch does not have UID 3153; refusing to delete it"
+}

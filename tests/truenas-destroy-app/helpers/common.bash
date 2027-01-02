@@ -112,6 +112,16 @@ case "$*" in
 "call app.query"*)
     [[ -e "${MOCK_STATE}/custom-app.exist" ]] && printf '[{"id":"openclaw"}]\n' || printf '[]\n'
     ;;
+"call user.query"*svc-app-ops-watch*)
+    if [[ -e "${MOCK_STATE}/extra-user.exist" ]]; then
+        printf '[{"id":56,"uid":%s,"groups":[]}]\n' "$(cat "${MOCK_STATE}/extra-user.exist" 2>/dev/null || true)"
+    else
+        printf '[]\n'
+    fi
+    ;;
+"call group.query"*svc-app-ops-watch*)
+    [[ -e "${MOCK_STATE}/extra-group.exist" ]] && printf '[{"id":42,"gid":3153}]\n' || printf '[]\n'
+    ;;
 "call user.query"*svc-app-openclaw*)
     [[ -e "${MOCK_STATE}/user.exist" ]] && printf '[{"id":55,"uid":3127,"groups":[]}]\n' || printf '[]\n'
     ;;

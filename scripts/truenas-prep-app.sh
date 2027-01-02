@@ -8,6 +8,8 @@ set -euo pipefail
 _PREP_APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/log.sh disable=SC1091
 . "${_PREP_APP_DIR}/lib/log.sh"
+# shellcheck source=lib/app-registry.sh disable=SC1091
+. "${_PREP_APP_DIR}/lib/app-registry.sh"
 # shellcheck disable=SC2034
 LOG_TAG="truenas-prep"
 
@@ -110,6 +112,8 @@ load_app_config() {
     true | false) ;;
     *) fail "Invalid admin_group_member for ${APP_NAME}: expected true or false" ;;
     esac
+
+    load_extra_accounts "${APP_NAME}" "${app_config}" "${ACCOUNT_NAME}" "${ACCOUNT_ID}"
 }
 
 require_command() {
@@ -229,7 +233,7 @@ ensure_user() {
     payload="$(
         jq -cn \
             --arg username "${ACCOUNT_NAME}" \
-            --arg full_name "Service account for ${APP_NAME}" \
+            --arg full_name "${ACCOUNT_FULL_NAME:-Service account for ${APP_NAME}}" \
             --argjson uid "${ACCOUNT_ID}" \
             --argjson group "${GROUP_API_ID}" \
             '{
@@ -255,7 +259,7 @@ ensure_admin_membership() {
     local groups
     local payload
 
-    [ "${ADMIN_GROUP_MEMBER}" = true ] || return
+    [ "${ADMIN_GROUP_MEMBER}" = true ] || return 0
 
     admin="$(
         jq -c --arg name "${ADMIN_USER}" \
@@ -279,6 +283,29 @@ ensure_admin_membership() {
     midclt call user.update "${admin_id}" "${payload}" >/dev/null
     USERS_JSON="$(midclt call user.query)"
     log_state "Added ${ADMIN_USER} to ${ACCOUNT_NAME}"
+}
+
+# Creates each extra account's own group and user, without admin membership.
+# ensure_group and ensure_user read the ACCOUNT_* globals, so they are swapped
+# per extra account and restored afterwards.
+ensure_extra_accounts() {
+    local primary_name="${ACCOUNT_NAME}"
+    local primary_id="${ACCOUNT_ID}"
+    local primary_group_api_id="${GROUP_API_ID:-}"
+    local index
+
+    for index in "${!EXTRA_ACCOUNT_NAMES[@]}"; do
+        ACCOUNT_NAME="${EXTRA_ACCOUNT_NAMES[${index}]}"
+        ACCOUNT_ID="${EXTRA_ACCOUNT_IDS[${index}]}"
+        ACCOUNT_FULL_NAME="Service account for ${APP_NAME} (${ACCOUNT_NAME#svc-app-})"
+        ensure_group
+        ensure_user
+    done
+
+    ACCOUNT_NAME="${primary_name}"
+    ACCOUNT_ID="${primary_id}"
+    GROUP_API_ID="${primary_group_api_id}"
+    unset ACCOUNT_FULL_NAME
 }
 
 check_app_running() {
@@ -372,6 +399,7 @@ main() {
     ensure_group
     ensure_user
     ensure_admin_membership
+    ensure_extra_accounts
     ensure_dataset
     log_result "${APP_NAME} host prerequisites are ready"
 }
