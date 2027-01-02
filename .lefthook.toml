@@ -78,6 +78,13 @@ glob = ["truenas-apps.json", "services/**/compose.yaml"]
 run = "bash scripts/lefthook-bats.sh {staged_files}"
 glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate-sops-secrets.sh", "scripts/sops-common.sh", "scripts/check-sops-encryption.sh", "services/*/compose*.yaml", "services/*/compose*.yml", "services/immich/**", "services/pocket-id/**", "services/traefik-forward-auth/**", "services/traefik/**", "services/openclaw/backup-check.sh", "scripts/openclaw-ha-token.sh", "scripts/openclaw-ha-agent-profile.sh", "services/openclaw/ha-agent/**", "services/openclaw/trek-mcp/**", "scripts/lib/openclaw-ha-token.py", "services/dozzle/**", "services/dawarich/**", "services/airtrail/**", "services/unifi/**", "services/adguard/config/unbound/**", "services/vmagent/config/**", "tests/dccd/unit/**", "tests/dccd/fixtures/**", "tests/*/helpers/**", "tests/sops-secrets/unit/**", "tests/immich/**", "tests/pocket-id/**", "tests/traefik-forward-auth/**", "tests/traefik/**", "tests/openclaw/**", "tests/dozzle/**", "tests/dawarich/**", "tests/airtrail/**", "tests/unifi/**", "tests/setup_libs.sh", "scripts/lefthook-bats.sh", ".mise.toml", "mise.lock"]
 
+[pre-commit.commands.outer-gate-check]
+# Every Traefik router on a client entrypoint needs an outer gate or a recorded
+# exception (docs/ARCHITECTURE.md#outer-gate-policy).
+run = "mise exec -- node scripts/check-outer-gates.mjs && bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/outer-gate"
+# Any YAML under services/ can be a Compose file, an extends target or Traefik config.
+glob = ["services/**/*.yaml", "services/**/*.yml", "services/**/secret*.sops.env", "services/traefik/config/rules/**", "services/traefik/outer-gate-exceptions.yaml", "scripts/check-outer-gates.mjs", "tests/outer-gate/**", "tests/setup_libs.sh"]
+
 [pre-commit.commands.workflow-pin-tests]
 # Fast offline guards: DevSecNinja/.github pins name a release tag and zizmor
 # configs carry no file:line ignores.

@@ -12,7 +12,7 @@ Requirements:
 - Determine the correct PUID/PGID model for this app (media consumer, media producer, photos, or general — see [INFRASTRUCTURE.md](../../docs/INFRASTRUCTURE.md)).
 - If a new shared PGID group is needed, create the corresponding env file in `services/shared/env/`.
 - Every container must have a healthcheck. If the image is scratch-based (no shell), document why a healthcheck cannot be added.
-- Configure Traefik labels with the appropriate middleware chain (`chain-auth@file`, `chain-no-auth@file`, etc.). Add a no-auth router only when the app cannot support OAuth/SSO (e.g. mobile-only apps).
+- Configure Traefik labels with the appropriate middleware chain (`chain-auth@file`, `chain-no-auth@file`, etc.). Every router on a client entrypoint needs an outer gate: Forward Auth for browsers, with native Pocket ID OIDC inside it where the app supports it. For native clients that cannot pass Forward Auth, prefer a header-secret router (secret from SOPS) or mTLS. Otherwise the owner must approve an exception in `services/traefik/outer-gate-exceptions.yaml` before merge; ask the owner rather than adding one, and never set `approved` or the approval fields yourself. See [Outer-Gate Policy](../../docs/ARCHITECTURE.md#outer-gate-policy).
 - Do **not** add Gatus bypass routers — Gatus uses its own monitoring configuration.
 - Add the app's frontend network to the Traefik compose file (`services/traefik/compose.yaml`).
 - Add the app's subdomain(s) to `services/adguard/config/unbound/a-records.conf`, pointing to the correct `${IP_*}` variable for the server it runs on (e.g. `${IP_SVLNAS}` for NAS-hosted apps). If unsure what host, ask! Keep entries alphabetically sorted within the Internal or External section as appropriate.

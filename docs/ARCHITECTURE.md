@@ -1884,7 +1884,8 @@ procedure and upstream source references pinned to the audited mobile commit.
 ### TREK Network and Access Model
 
 [TREK](services/trek.md) `5.3.0` runs on svlnas, deployed through the
-[post-merge steps](services/trek.md#post-merge-deployment). The owner created
+[post-merge steps](services/trek.md#post-merge-deployment); see also the
+[outer-gate rollout](services/trek.md#outer-gate-rollout-2026-12-13). The owner created
 the dedicated confidential Pocket ID client on 2026-12-12. Live sign-in checks
 are optional post-deploy checks (user decision 2026-12-12). Pocket's backup
 exception expires 2026-12-21 and does not cover TREK.
@@ -1899,7 +1900,7 @@ account and dataset. No service has a Compose profile.
 
 | Component | Access and isolation |
 | - | - |
-| `trek` | `trek-frontend` and internal `api-trek` ([Internal API gateway](#internal-api-gateway)); no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; native Pocket ID OIDC only |
+| `trek` | `trek-frontend` and internal `api-trek` ([Internal API gateway](#internal-api-gateway)); no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; Forward Auth outer gate, then native Pocket ID OIDC |
 | `trek-db-backup` | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22) |
 | `trek-export` | Internal `api-trek-export` only ([Internal API gateway](#internal-api-gateway)); reaches TREK only through router `trek-api-trek-export`; no host ports; direct `3137:3137`, read-only root, dropped capabilities, private `/tmp` |
 | `trek-export-init` | No network; validates `TREK_API_KEY`, then prepares only `./data/export` and `./data/state` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE` |
@@ -1914,15 +1915,18 @@ Request flow:
 
 ```mermaid
 flowchart LR
-    User --> Proxy["Traefik: chain-no-auth-trek"]
-    Proxy --> App["TREK: native OIDC + authorization"]
-    App <-->|OIDC| ID["Pocket ID: dedicated client"]
+    Browser --> Gate["Traefik trek-rtr: chain-auth-trek"]
+    Gate <-->|forwardAuth| TFA["Traefik Forward Auth"]
+    Gate --> App["TREK: native OIDC + authorization"]
+    App <-->|OIDC| ID["Pocket ID: dedicated TREK client"]
+    OpenClaw["OpenClaw: api-openclaw"] --> API["Traefik internal-api: trek-api-openclaw"]
+    API --> App
 ```
 
 Use issuer `https://id.${DOMAINNAME}`, exact callback
 `https://trek.${DOMAINNAME}/api/auth/oidc/callback`, a confidential dedicated
 client, scopes `openid email profile`, and username claim `preferred_username`.
-No Forward Auth or inferred admin-group mapping applies. Restrict Pocket ID
+No inferred admin-group mapping applies. Restrict Pocket ID
 client assignment to a separate group containing only the bootstrap administrator.
 The first SSO user becomes TREK administrator per the upstream v5 wiki.
 Then set TREK's invitation/SSO auto-provisioning policy before widening access.
@@ -1932,10 +1936,43 @@ offers Entra and Pocket in svlnas default portal `main`; svlazext remains
 Entra-only. TFA's confidential client uses `POCKET_ID_CLIENT_*` and
 `https://auth.${DOMAINNAME}/oauth2/callback`. TREK uses independent
 `OIDC_CLIENT_*` credentials and its own callback above. Do not reuse TFA's
-client or add `chain-auth`: it does not establish native TREK identity and
-may cause two logins. Retain `chain-no-auth-trek` and `OIDC_ONLY=true`. That
-chain uses `middlewares-trek-secure-headers`, which matches the shared secure
-headers but leaves TREK's own CSP in place so its map tile and routing hosts load.
+client: Forward Auth does not establish a native TREK identity.
+
+Since 2026-12-13, under the [outer-gate policy](#outer-gate-policy), `trek-rtr`
+(the whole `trek.${DOMAINNAME}` host) uses `chain-auth-trek@file`:
+`middlewares-encoded-characters-trek`, `middlewares-strip-identity-headers`,
+`middlewares-rate-limit`, `middlewares-trek-secure-headers`, and
+`middlewares-forward-auth`. TREK keeps `OIDC_ONLY=true` and its native Pocket
+ID sign-in inside that gate, so users sign in twice; with an active Pocket ID
+session the second sign-in is usually quick. This supersedes the 2026-12-12
+guidance to leave the public router without Forward Auth.
+`middlewares-trek-secure-headers` matches the shared secure headers but leaves
+TREK's own CSP in place so its map tile and routing hosts load.
+
+OpenClaw reaches TREK's MCP endpoint through the
+[Internal API gateway](#internal-api-gateway), not through `trek-rtr`: router
+`trek-api-openclaw` on the `internal-api` entrypoint, from OpenClaw's
+`api-openclaw` network, with `chain-internal-api-trek@file`. See
+[OpenClaw MCP (Internal API Provider)](services/trek.md#openclaw-mcp-internal-api-provider).
+It replaced the earlier source-restricted `trek-mcp-rtr`.
+
+The official TREK mobile app loads the web UI in a WebView and cannot add a
+header secret, and a separate mobile hostname would break TREK's SSO. Forward
+Auth therefore blocks it (fail closed). Its
+[exception request](services/trek.md#mobile-app-access) is `trek-mobile-app`
+under `requests` in the [registry](#outer-gate-policy) and awaits the owner's
+decision; nothing is approved.
+
+Desktop MCP clients that use TREK's OAuth flow from a workstation are also
+refused: their MCP, OAuth, and discovery requests come from outside OpenClaw's
+range, reach `trek-rtr`, and a bearer-token client cannot complete Forward Auth.
+Only the browser consent step works. Merging this change without an approved
+option disconnects desktop MCP clients from TREK until the owner chooses one.
+The options are in request `trek-desktop-mcp-clients`
+([Desktop MCP Clients](services/trek.md#desktop-mcp-clients)). Calendar feed
+subscriptions are not offered, built on the agent's recommendation and awaiting
+the owner's review; export a one-off `.ics` instead
+([Calendar Feed Subscriptions](services/trek.md#calendar-feed-subscriptions)).
 
 `trek-monitor` restricts `monitoring` requests to the TREK Host, the
 exact `/api/health/ready` path and `GET`, using `chain-no-auth@file`. Gatus targets
@@ -1954,7 +1991,11 @@ health checks, metrics, or backup receipts; other routers are unchanged.
 The monitoring entrypoint already disables access logs. The
 [November 22 synthetic proxy fixture](services/trek.md#november-22-proxy-fixture)
 against `5.1.4` is reported successful; full Docker-provider, production TLS, and real
-native TREK OIDC sign-in were not tested before merge.
+native TREK OIDC sign-in were not tested before merge. The
+[December 13 outer-gate fixture](services/trek.md#december-13-outer-gate-fixture)
+ran the current TREK labels and chains with stub Forward Auth and backend
+services on official Traefik `3.7.19`; all 28 routing probes passed. It is
+synthetic: real TREK, Forward Auth, Pocket ID, and the iOS app were not tested.
 
 Without a Compose profile, raw Compose or generic dccd outside TrueNAS mode
 would start TREK; use the [post-merge steps](services/trek.md#post-merge-deployment).
@@ -2203,6 +2244,237 @@ backend networks, `gatus-metrics` or `victoria-backend` can write through it (se
 reaches `vmagent-monitor` (``Host(`vmagent.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)``,
 `chain-no-auth@file`) through Traefik's monitoring IP with a
 `Host: vmagent.${DOMAINNAME}` header, so no DNS record is needed.
+
+### Outer-Gate Policy
+
+Since **2026-12-13**, every Traefik router on a client entrypoint has an outer
+gate in front of the app's own login. Owner direction: Traefik Forward Auth is
+the outer gate for browsers, with native Pocket ID OIDC inside it wherever the
+app supports it. Native clients that cannot pass Forward Auth use a header
+secret or a client certificate instead. Source IP allowlists of home or VPN
+subnets are compensating controls, not outer gates.
+
+`scripts/check-outer-gates.mjs` (Node and yq; development and CI only, not the
+TrueNAS host) reads every Traefik router in two places:
+
+- **Compose labels** in every Compose file dccd deploys: the base files
+    `compose.yaml`, `compose.yml`, `docker-compose.yaml`, and
+    `docker-compose.yml`, plus `compose.<server>.yaml` overrides, under
+    `services/*/`. Compose `extends` is resolved recursively, from the same
+    file or another file such as `config/*.yml`, with the inherited labels
+    underneath the service's own; `labels: !override` at any step drops what
+    that step would inherit, and `labels: !reset` also discards its own
+    payload, as Compose does. A label key with `$` fails, because Compose
+    interpolates list-form keys. `services: !override` or `services: !reset`
+    on the whole map fails; a service-level `<service>: !reset null` removes
+    the service. An `extends` that cannot be
+    resolved fails the whole check. A Compose file with a top-level `include`
+    fails too; inline the services or extend them. Label prefixes match
+    case-insensitively, as in Traefik. `traefik.enable` is parsed as Traefik
+    does (Go `ParseBool`): `1`, `t`, `T`, `TRUE`, `true`, and `True` mean
+    true; `0`, `f`, `F`, `FALSE`, `false`, and `False` mean false. Any other
+    value, such as an interpolation like `${TRAEFIK_ENABLED:-true}`, fails as
+    not a literal boolean. Because `exposedByDefault` is `false`, Traefik
+    ignores services that are not enabled, so the checker skips their routers,
+    both for gates and for the mTLS host map. Label-defined middlewares are collected
+    only from enabled services, because Traefik ignores
+    disabled containers; a disabled sidecar cannot add Forward Auth to an
+    enabled service's middleware. An enabled service with
+    no HTTP router fails, because Traefik would create an ungated default
+    router, unless it is genuinely TCP or UDP only: it has a TCP or UDP router
+    or service (TCP or UDP middlewares alone do not count) and no
+    `traefik.http.services` or `traefik.http.middlewares` labels.
+    Declare routers explicitly. When `services/traefik/config/traefik.yml`
+    configures the Docker provider, it must set
+    `providers.docker.exposedByDefault: false`. A missing or `true` value
+    fails, because Traefik's default would give unlabelled containers ungated
+    default routers.
+- **File-provider routers** under `http.routers` in any `.yml` or `.yaml` file
+    (extension matched case-insensitively) under
+    `services/traefik/config/rules/`, read recursively as Traefik does
+    (nested files such as `rules/apps/x.yml` count), identified as
+    `services/traefik/config/rules/<relative path>#<router>`. A `.toml` file
+    there fails; write file-provider rules in YAML. A middleware, TLS option,
+    or router name defined in more than one rules file fails, because Traefik
+    keeps the first definition.
+
+A `compose.<server>.yaml` (or `.yml`) override is evaluated on top of each base
+file in its directory, because dccd applies it to each, with Compose
+merge semantics: `labels: !override` replaces the base labels and
+`labels: !reset` clears them; at service level, `<service>: !override` replaces
+the whole service, labels included, and `<service>: !reset` removes it. Every effective router is re-evaluated in the
+override's context. A router the override inherits is reported under the
+override file only when the override changes its outcome, for example a
+middleware-only override that swaps Forward Auth out; otherwise it stays the
+base file's responsibility. Matcher names in rules resolve case-insensitively,
+as in Traefik (`host(...)` counts as `Host`), and hosts are compared in lower
+case. Double-quoted strings decode only `\"` and `\\`; any other Go escape
+(`\u`, `\x`, octal) makes the rule unreadable, which fails closed. The checker
+recognises three outer gates:
+
+- **Forward Auth:** a router middleware, followed through `@file` chains and
+    label-defined chains, has `forwardAuth`; for example `chain-auth@file` or a
+    `chain-auth-*@file` variant. Label-defined middlewares share Traefik's
+    Docker-provider namespace across stacks, so a router can use a
+    `forwardAuth` middleware that another stack defines, such as
+    `jwt-gate-victoria-metrics@docker`, and that counts as Forward Auth. The
+    checker builds this namespace from the Traefik-enabled services of every
+    base Compose file, once on its own and once per server with every
+    `compose.<server>.yaml` applied, as dccd deploys them. A router must be
+    gated in all of these namespaces, so a server override that makes a shared
+    chain ungated also fails the other stacks that use it. A deployment
+    context's own labels take precedence.
+- **Header secret:** the checker parses the rule, including backtick and
+    double-quoted string literals, and requires a
+    ``Header(`Name`, `${VAR}`)`` matcher in every alternative. Neither a
+    top-level `||` nor a parenthesis inside a quoted string can bypass it.
+    `VAR` must have an encrypted value (`ENC[AES256_GCM,...]`) in the SOPS
+    file that dccd would use. A `compose.<server>.yaml` override uses
+    `secret.<server>.sops.env` instead of `secret.sops.env` when that file
+    exists. The base Compose file can deploy with any secret file in its
+    directory, so the variable must be encrypted in every `secret*.sops.env`
+    there. The checker reads these files without decrypting them. A missing,
+    plaintext, or literal value is not a gate.
+- **Client certificate (mTLS):** `tls.options=<name>@file`, where that TLS
+    option sets `clientAuth.clientAuthType: RequireAndVerifyClientCert` and
+    non-empty `caFiles`. It counts only when every alternative of the rule
+    names a `Host`, and on each TLS entrypoint every TLS router for those hosts
+    uses the same TLS options; otherwise Traefik falls back to the default TLS
+    options, which ask for no certificate. A router is TLS on an entrypoint when it has its
+    own `tls` or `tls.*` settings or the entrypoint sets `http.tls`, checked
+    on the router's effective entrypoints (see below). Plaintext routers for the same host,
+    such as a monitoring router, do not conflict. The host map covers every
+    deployment context: each Compose file merged onto its base, plus
+    file-provider routers, so an override that only changes `tls.options` is
+    caught. If any rule anywhere is unreadable, no mTLS gate is trusted,
+    because that rule might name the same host. Hosts under negation count
+    too, so `!!Host(...)` conflicts. Compose interpolation in hosts is not
+    resolved: each variable (`${NAME}`, `$NAME`, `${NAME:-x}`) is a wildcard,
+    and two hosts count as possibly the same when any string matches both
+    patterns. Only literal parts can prove two hosts different, so
+    `cert.${DOMAIN}` and `cert.$DOMAIN` conflict, and so do
+    `cross.${DOMAIN}` and `${PREFIX}.example`. All of this fails closed.
+
+A router needs no gate when all its entrypoints are internal, its service is
+`noop@internal` (redirect only), or it uses a deny-all IP allowlist (TEST-NET-1
+`192.0.2.0/24` only). The checker derives internal entrypoints instead of
+hard-coding them. An entrypoint is internal only when both hold:
+
+- its `http.middlewares` in `services/traefik/config/traefik.yml` include a
+    file-provider `ipAllowList`;
+- its port is not published in the `ports:` of any Traefik Compose file (the
+    same base filenames and overrides as above, under `services/traefik/`);
+    published port ranges such as `8440-8450:8440-8450/tcp` are expanded
+    before the comparison.
+
+Today that yields `monitoring` (`:8444`) and `metrics` (`:8082`). A router
+without `entrypoints` joins its effective entrypoints, as Traefik does: those
+marked `asDefault: true` in `traefik.yml`, or all entrypoints when none is
+marked. The internal classification, the shared-internal scoping rule below,
+and the mTLS check all use these effective entrypoints, so a `Host`-only router
+cannot skip scoping on a default internal entrypoint. If the static configuration is
+missing, nothing is internal (fail closed). A published port target that is not
+a literal port or range, such as `8444:${MONITOR_PORT:-8444}`, fails the check,
+and then no entrypoint is treated as internal.
+
+Internal entrypoints count as shared and are strict by default, including new
+ones. A router on a shared internal entrypoint must match `ClientIP(...)`,
+`Method(...)`, and `Path`, `PathPrefix` or `PathRegexp` in every alternative of
+its rule. The checker parses the rule, and a negated matcher does not count.
+One example is the internal API gateway
+entrypoint planned in PR #1278, with an `api-<consumer>` network per consumer
+and routers named `<provider>-api-<consumer>`. Only entrypoints listed under
+`single_consumer_entrypoints` in the registry skip this scoping. Each entry
+names a consumer and a reason and must be a derived internal entrypoint.
+Adding an entrypoint to the list is a reviewed change:
+
+| Entrypoint | Consumer | Reason |
+| - | - | - |
+| `monitoring` | Gatus | The allowlist admits only the Gatus network; routers serve health checks |
+| `metrics` | vmagent | The allowlist admits only the vmagent network; it serves Traefik metrics |
+
+Every other router without a gate must be listed under `exceptions` in
+`services/traefik/outer-gate-exceptions.yaml`:
+
+| Field | Content |
+| - | - |
+| `file`, `router` | Compose file and router name |
+| `status` | `approved` or `pending-owner-review` |
+| `reason` | Why the route has no outer gate, in generic wording (the repo is public) |
+| `compensating_controls` | List of controls in place |
+| `recorded` | Date the entry was recorded |
+| `approved_by`, `approved_on`, `review_by` | Approved entries only |
+
+- **Approval:** only @DevSecNinja approves an exception, personally. The entry
+    records `approved_by: DevSecNinja`, the approval date, and a later review
+    date. Agents never set `approved` or fill in these fields; they ask the
+    owner. A new route without an outer gate needs the owner's approval in the
+    same PR, before merge.
+- **Review expiry:** once `review_by` has passed, the check fails in CI and
+    pre-commit until the owner reviews the entry again. This is intentional.
+- **Pending entries:** `pending-owner-review` is only valid for the router
+    identities (file and router) in the checker's fixed `PENDING_BASELINE`: the
+    routes without an outer gate on 2026-12-13, when the policy was written,
+    or already on main when its enforcement merged on 2026-12-30. Any other
+    identity needs the owner's approval, whatever its `recorded` date. The
+    baseline only ever shrinks.
+- **Other failures:** duplicate entries, missing fields, and stale entries whose
+    router is now gated or removed; a request whose status is not `requested`;
+    a single-consumer entrypoint that is not a derived internal entrypoint; an
+    unscoped router on a shared internal entrypoint; a service that would get
+    a default router; a `traefik.enable` value that is not a literal boolean;
+    `exposedByDefault` missing or `true`; a `.toml` or
+    duplicate definition in the rules
+    directory; a non-literal published Traefik port; a Traefik service that
+    uses `extends` (its inherited ports cannot be resolved); an `extends`
+    that cannot be resolved; `label_file` anywhere in an `extends` chain; an
+    interpolated label key; a `services: !override` or `!reset` tag;
+    and a top-level `include`. Remove a stale entry
+    in the same PR.
+- **Enforcement:** the Lefthook pre-commit command `outer-gate-check` runs
+    `mise exec -- node scripts/check-outer-gates.mjs` when any of these change:
+    any `.yaml` or `.yml` file under `services/` (each can be a Compose file,
+    an `extends` target, or Traefik config), `services/**/secret*.sops.env`,
+    anything under `services/traefik/config/rules/` (`rules/**`), the
+    registry, the checker, or `tests/outer-gate/`. CI runs the BATS suite
+    `tests/outer-gate/`, which checks the repository and synthetic fixtures.
+
+Routes awaiting owner review. None is approved yet; the Traefik Forward Auth
+row covers two registry entries:
+
+| Router | Service | Reason |
+| - | - | - |
+| `bitwarden-rtr` | Bitwarden Lite | Native clients and browser extensions use the API directly |
+| `dawarich-ingest-rtr` | Dawarich | Third-party location trackers post with an API key |
+| `gatus-rtr` | Gatus | Browser route; owner decision pending |
+| `home-assistant-rtr` | Home Assistant | The Companion app uses the app's own OAuth flow |
+| `home-assistant-webhook-rtr` | Home Assistant | External webhook senders cannot complete Forward Auth |
+| `homepage-rtr` | Homepage | Browser route; owner decision pending |
+| `immich-mobile-rtr` | Immich | Native app; header-secret gate proposed in PR #1191 |
+| `jwt-gate-victoria-logs-metadata` | jwt-gate | MCP clients read this metadata before they hold a token; owner-approved on 2026-12-21 in [Metadata Routes](services/jwt-gate.md#metadata-routes), to be transferred to the registry |
+| `jwt-gate-victoria-metrics-metadata` | jwt-gate | As above |
+| `openclaw-mobile-rtr` | OpenClaw | Native app; header-secret gate proposed in PR #1183 |
+| `plex-rtr` | Plex | Clients sign in through the vendor's account service |
+| `pocket-id-rtr` | Pocket ID | Must be reachable before any sign-in |
+| `traefik-forward-auth-rtr` | Traefik Forward Auth (svlnas and svlazext) | The sign-in callback cannot sit behind itself |
+| `unifi-guest-rtr` | Unifi | Guest portal must be reachable before sign-in |
+| `unifi-rtr` | Unifi | Relies on the application's own login |
+| `unifi-users-self-rtr` | Unifi | Path rewrite for one API call the controller's login needs |
+
+When PR #1191 or #1183 merges with its header-secret gate, the matching entry
+becomes stale and is removed in that PR.
+
+The registry's `requests` list holds exception requests for clients that are
+blocked today. Their status is always `requested`, and the checker rejects any
+other value. Once the owner picks an option, the request is removed and any
+resulting route is recorded under `exceptions`, unless it has an outer gate.
+Current requests, none approved:
+
+- `trek-mobile-app`: the official TREK mobile app cannot pass Forward Auth or
+    send a header secret ([Mobile App Access](services/trek.md#mobile-app-access)).
+- `trek-desktop-mcp-clients`: desktop MCP clients using TREK's OAuth flow from a
+    workstation are refused by Forward Auth
+    ([Desktop MCP Clients](services/trek.md#desktop-mcp-clients)).
 
 ### Forward Auth Login Providers
 
@@ -2743,7 +3015,7 @@ default.
 | Immich v3.2.4 | `middlewares-immich-secure-headers` | `chain-auth-immich`, `chain-no-auth-immich` | `geolocation` | Map locate-me button, a MapLibre `GeolocateControl` (`Map.svelte`) |
 | Memos 0.31.0 | `middlewares-memos-secure-headers` | `chain-auth-memos` | `geolocation`, `microphone` | Audio memo recorder (`useAudioRecorder`) and insert location |
 | OpenClaw 2026.12.2 | `middlewares-openclaw-secure-headers` | `chain-auth-openclaw` | `camera`, `microphone` | Control UI chat camera capture and Talk mode; location lookup is IP-based, so `geolocation` stays denied |
-| TREK 5.3.0 | `middlewares-trek-secure-headers` | `chain-no-auth-trek` | `geolocation` | Client `useGeolocation` |
+| TREK 5.3.0 | `middlewares-trek-secure-headers` | `chain-auth-trek` | `geolocation` | Client `useGeolocation` |
 
 The Dawarich, Immich and TREK internal API chains reuse the app middleware.
 Their API responses are not documents, so the policy has no effect there. Web
@@ -2853,7 +3125,7 @@ by the listed router.
 | Home Assistant | `chain-no-auth-home-assistant` | `home-assistant-rtr` | `%2F`, `%3B`, `%25`, `%3F`, `%23` |
 | MeTube | `chain-auth-metube` | `metube-rtr` | `%2F`, `%23`, `%25`, `%3B` |
 | OpenClaw | `chain-auth-openclaw` | `openclaw-rtr` | `%2F` |
-| TREK | `chain-no-auth-trek` | `trek-rtr` | `%2F`, `%3B`, `%3F`, `%23` |
+| TREK | `chain-auth-trek` | `trek-rtr` | `%2F`, `%3B`, `%3F`, `%23` |
 
 - **Home Assistant:** Media Browser panel URLs `encodeURIComponent` the whole
     media-source ID, folder names included

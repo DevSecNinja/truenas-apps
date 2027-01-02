@@ -116,20 +116,26 @@ render_trek_compose() {
 	assert_compose_value '.services.trek.environment.ALLOWED_ORIGINS' 'https://trek.${DOMAINNAME}'
 }
 
-@test "compose: candidate routing does not reintroduce shared forward authentication" {
+@test "compose: browsers and other clients reach TREK only through Forward Auth" {
 	assert_compose_value '.services.trek.labels[] |
     select(test("^traefik.http.routers.trek-rtr.middlewares="))' \
-		'traefik.http.routers.trek-rtr.middlewares=chain-no-auth-trek@file'
-	assert_compose_value '[... | select(tag == "!!str") |
-    select(test("traefik-forward-auth|chain-auth@file"))] | length' '0'
+		'traefik.http.routers.trek-rtr.middlewares=chain-auth-trek@file'
+	run yq -r '.http.middlewares."chain-auth-trek".chain.middlewares | join(",")' \
+		"${TREK_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
+	assert_success
+	assert_output 'middlewares-encoded-characters-trek,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-trek-secure-headers,middlewares-forward-auth'
+	# Only the registration deny, internal monitoring and internal API routers skip it.
+	assert_compose_value '[.services.trek.labels[] |
+    select(test("^traefik.http.routers.[^.]+.middlewares=")) |
+    select(test("chain-auth-trek@file|trek-deny-all|^traefik.http.routers.trek-monitor.|chain-internal-api-trek@file") | not)] |
+    length' '0'
 }
-
 @test "compose: the TREK header chain keeps the app CSP and the shared protections" {
 	local rules="${TREK_REPO_ROOT}/services/traefik/config/rules"
-	run yq -r '.http.middlewares."chain-no-auth-trek".chain.middlewares | join(",")' \
+	run yq -r '.http.middlewares."chain-auth-trek".chain.middlewares | join(",")' \
 		"${rules}/middlewares-chains.yml"
 	assert_success
-	assert_output 'middlewares-encoded-characters-trek,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-trek-secure-headers'
+	assert_output 'middlewares-encoded-characters-trek,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-trek-secure-headers,middlewares-forward-auth'
 	# No CSP override: TREK's helmet policy lists the map hosts it needs.
 	local headers='.http.middlewares."middlewares-trek-secure-headers".headers'
 	run yq -r "${headers} | has(\"contentSecurityPolicy\")" "${rules}/middlewares.yml"

@@ -113,12 +113,12 @@ setup() {
 }
 
 @test "only the exempt routers use the exemption chains" {
-    run yq -r '.services[] | (.labels // []) | .[] | select(test("middlewares=chain-(auth-metube|auth-openclaw|no-auth-trek|no-auth-home-assistant)@file"))' \
+    run yq -r '.services[] | (.labels // []) | .[] | select(test("middlewares=chain-(auth-metube|auth-openclaw|auth-trek|no-auth-home-assistant)@file"))' \
         "${REPO_ROOT}"/services/*/compose*.yaml
     assert_success
     assert_line "traefik.http.routers.metube-rtr.middlewares=chain-auth-metube@file"
     assert_line "traefik.http.routers.openclaw-rtr.middlewares=chain-auth-openclaw@file"
-    assert_line "traefik.http.routers.trek-rtr.middlewares=chain-no-auth-trek@file"
+    assert_line "traefik.http.routers.trek-rtr.middlewares=chain-auth-trek@file"
     assert_line "traefik.http.routers.home-assistant-rtr.middlewares=chain-no-auth-home-assistant@file"
     assert_line "traefik.http.routers.home-assistant-webhook-rtr.middlewares=chain-no-auth-home-assistant@file"
     assert_equal "$(grep -c 'middlewares=' <<<"${output}")" "5"

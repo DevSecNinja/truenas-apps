@@ -73,14 +73,17 @@ http:
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-bitwarden-secure-headers"
-    # TREK authenticates natively with Pocket ID and keeps its own CSP.
-    chain-no-auth-trek:
+    # TREK keeps its own CSP. Browsers reach TREK through Forward Auth in
+    # front of its native Pocket ID sign-in. Packing and todo category paths
+    # need TREK's encoded-characters exemption.
+    chain-auth-trek:
       chain:
         middlewares:
           - "middlewares-encoded-characters-trek"
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-trek-secure-headers"
+          - "middlewares-forward-auth"
     chain-auth-bitwarden:
       chain:
         middlewares:
