@@ -50,6 +50,8 @@ At the 1-minute interval used by the static endpoints, an outage must last about
 | `svlnas ECC - uncorrectable errors` | Email and custom, at the first failed check |
 | Sidecar-discovered containers | Only with a `gatus.alerts` label, for example `gatus.alerts=[{"type": "email"}, {"type": "custom"}]` |
 
+`docker-compose-cd` receives a result from every full DCCD run, including the hourly cron run when `main` has no new commits (`tests/dccd/integration/gatus_noop_report.bats`). Its 3-hour heartbeat therefore fails when DCCD stops reporting: the cron job is disabled or broken, the host is down, a recovery left deployments paused (`.dccd-maintenance`), or the Gatus token no longer matches. Gatus checks the heartbeat once per interval, so the alert fires 3 to 6 hours after the last report. A run blocked by the deployment lock exits without a report, which the nightly 00:30 run can cause for one hourly slot; 3 hours leaves room for that. A failed run alerts at once, independent of the heartbeat.
+
 `svlnas ECC - uncorrectable errors` runs every 5 minutes and queries
 `sum(increase(node_edac_uncorrectable_errors_total[15m]))` in VictoriaMetrics
 through the `victoria-metrics-query-monitor` router (see
