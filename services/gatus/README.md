@@ -14,7 +14,7 @@ You need to know when services go down — ideally before users notice. Gatus mo
 
 | URL | Description |
 | - | - |
-| `https://status.${DOMAINNAME}` | Status page (no auth — public-facing) |
+| `https://status.${DOMAINNAME}` | Status page and read API (no auth, public-facing). `gatus-rtr` passes only `GET` and `HEAD`, except `/metrics`, plus `POST` to `/api/v1/endpoints/<key>/external`, which Gatus checks against that endpoint's bearer token (DCCD's CD status push) |
 
 ## Architecture
 
