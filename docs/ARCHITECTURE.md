@@ -1685,19 +1685,20 @@ network.
 | `immich-ingress` | Server and Traefik; internal HTTPS routing, see [naming exception](#exception-immich-ingress) |
 | `immich-ml-egress` | `immich-ml-proxy` only; outbound connections to allowlisted model hosts |
 | `immich-ml-outbound` | ML and `immich-ml-proxy`; internal HTTP proxy traffic |
-| `immich-server-egress` | `immich-server-proxy` only; outbound connections to allowlisted Entra ID hosts |
+| `immich-server-egress` | `immich-server-proxy` only; outbound connections to allowlisted Entra ID hosts (rollback path) |
 | `immich-server-outbound` | Server and `immich-server-proxy`; internal HTTP proxy traffic |
 
 | Proxy | Allowlist | Purpose |
 | - | - | - |
 | `immich-ml-proxy` | `huggingface.co`, `.hf.co`, `.modelscope.cn` | CLIP and facial recognition models; RapidOCR models |
-| `immich-server-proxy` | `login.microsoftonline.com`, `graph.microsoft.com` | Entra ID OIDC discovery, token exchange, JWKS, and userinfo |
+| `immich-server-proxy` | `login.microsoftonline.com`, `graph.microsoft.com` | Entra ID OIDC discovery, token exchange, JWKS, and userinfo; kept for the Entra ID rollback |
 
 ```mermaid
 flowchart LR
     Traefik -->|immich-ingress| Server[immich-server]
     Server -->|immich-server-outbound| SP[immich-server-proxy]
-    SP --> Entra[Microsoft Entra ID]
+    SP --> Entra[Microsoft Entra ID, rollback]
+    Server -->|immich-ingress| TraefikID[Traefik] --> PocketID[Pocket ID]
     Server -->|immich-backend| ML[immich-machine-learning]
     ML -->|immich-ml-outbound| MP[immich-ml-proxy]
     MP --> Models[Hugging Face and ModelScope]
@@ -1707,7 +1708,9 @@ flowchart LR
 `HTTPS_PROXY`, because Node 24's built-in `fetch` ignores the proxy variables
 without it. `NO_PROXY` includes `immich-machine-learning`, so server-to-ML
 traffic stays direct over `immich-backend`. Each client depends on its proxy
-being healthy; Entra ID OAuth login therefore depends on `immich-server-proxy`.
+being healthy. OAuth login uses Pocket ID without the proxy: `extra_hosts` maps
+`id.${DOMAINNAME}` to Traefik's static `immich-ingress` address and `NO_PROXY`
+lists it, because Squid denies private destinations.
 The Immich version check is disabled and Renovate tracks releases. SMTP
 notifications are disabled, reverse geocoding uses data bundled in the image,
 and the browser loads map tiles directly.

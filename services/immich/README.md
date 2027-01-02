@@ -4,7 +4,7 @@ Immich is a self-hosted photo and video management solution with mobile backup, 
 
 ## Why
 
-Google Photos and iCloud lock your personal photos into proprietary ecosystems with opaque privacy policies. Immich provides the same mobile backup, facial recognition, and smart search experience — but entirely self-hosted. Your photos stay on your own storage, organised by year/month on the filesystem so they're accessible even without Immich running. The Microsoft Entra ID integration means authentication is centrally managed with your existing identity provider.
+Google Photos and iCloud lock your personal photos into proprietary ecosystems with opaque privacy policies. Immich provides the same mobile backup, facial recognition, and smart search experience — but entirely self-hosted. Your photos stay on your own storage, organised by year/month on the filesystem so they're accessible even without Immich running. Sign-in goes through the self-hosted [Pocket ID](pocket-id.md) passkey provider, so authentication is centrally managed; the earlier Microsoft Entra ID registration stays as the [rollback path](#rollback-to-entra-id).
 
 ## Compose File
 
@@ -14,7 +14,7 @@ Google Photos and iCloud lock your personal photos into proprietary ecosystems w
 
 | URL | Description |
 | - | - |
-| `https://photos.${DOMAINNAME}` | Web UI (Traefik forward-auth + Immich OAuth) |
+| `https://photos.${DOMAINNAME}` | Web UI (Traefik forward-auth + Immich OAuth via Pocket ID) |
 | `https://photos-mobile.${DOMAINNAME}` | Mobile app endpoint (no Traefik forward-auth — Immich handles its own authentication) |
 
 TREK's Immich photo provider uses the internal-only router `immich-api-trek` on
@@ -43,11 +43,11 @@ processed output to `data/immich.yaml`, which `immich-server` mounts read-only v
 
 Key settings in `config/immich.yaml`:
 
-- **`oauth`**: OIDC login (currently Microsoft Entra ID) with credentials from `secret.sops.env`;
+- **`oauth`**: Pocket ID OIDC login (`issuerUrl: https://id.${DOMAINNAME}`) with credentials from `secret.sops.env`;
     `autoLaunch` skips the login page; `roleClaim: immich_role` re-evaluates the admin flag on every
     login when the identity provider sends that claim (see [Role Sync](#role-sync));
     `mobileRedirectUri` points to `photos-mobile` so the OAuth callback relay bypasses forward-auth
-- **`passwordLogin`**: Disabled — Entra OAuth is the only login method
+- **`passwordLogin`**: Disabled; Pocket ID OAuth is the only login method (see [Lockout Recovery](#lockout-recovery))
 - **`storageTemplate`**: Enabled with `{{y}}/{{MM}}/{{filename}}` — organizes originals by year/month
     on disk, keeping the raw file tree readable by any future tool without Immich running
 - **`integrityChecks`**: Missing file, untracked file, and checksum checks pinned to a nightly 04:00
@@ -62,7 +62,7 @@ Key settings in `config/immich.yaml`:
 | `immich-server` | Main API server and web UI |
 | `immich-schema-check` | Post-rollout database check: runs `immich-admin schema-check` once `immich-server` is healthy; fails the deploy on schema drift or pending migrations |
 | `immich-machine-learning` | Face recognition, CLIP embeddings, smart search |
-| `immich-server-proxy` | Squid egress proxy for `immich-server`; allows HTTPS only to Microsoft Entra ID |
+| `immich-server-proxy` | Squid egress proxy for `immich-server`; allows HTTPS only to Microsoft Entra ID, kept for the [Entra rollback](#rollback-to-entra-id) |
 | `immich-ml-proxy` | Squid egress proxy for `immich-machine-learning`; allows HTTPS only to model download hosts |
 | `immich-redis` | Valkey (Redis-compatible) — job queue cache, ephemeral only |
 | `immich-db` | Custom Postgres with pgvecto.rs and vectorchord vector extensions |
@@ -99,7 +99,8 @@ flowchart LR
     Traefik -->|immich-ingress| Server[immich-server]
     Server -->|immich-backend| ML[immich-machine-learning]
     Server -->|immich-server-outbound| SP[immich-server-proxy]
-    SP -->|immich-server-egress| Entra[Microsoft Entra ID]
+    SP -->|immich-server-egress| Entra[Microsoft Entra ID, rollback]
+    Server -->|immich-ingress| TraefikID[Traefik] --> PocketID[Pocket ID]
     ML -->|immich-ml-outbound| MP[immich-ml-proxy]
     MP -->|immich-ml-egress| Models[Hugging Face and ModelScope]
 ```
@@ -117,8 +118,8 @@ flowchart LR
 
 | Proxy | Allowed host | Used for |
 | - | - | - |
-| `immich-server-proxy` | `login.microsoftonline.com` | OIDC discovery, token exchange, JWKS |
-| `immich-server-proxy` | `graph.microsoft.com` | OIDC userinfo and profile picture |
+| `immich-server-proxy` | `login.microsoftonline.com` | Entra ID rollback: OIDC discovery, token exchange, JWKS |
+| `immich-server-proxy` | `graph.microsoft.com` | Entra ID rollback: OIDC userinfo and profile picture |
 | `immich-ml-proxy` | `huggingface.co` | CLIP and facial recognition models via `huggingface_hub` |
 | `immich-ml-proxy` | `.hf.co` | Hugging Face CDN hosts that model file downloads redirect to |
 | `immich-ml-proxy` | `.modelscope.cn` | RapidOCR models; `www.modelscope.cn` redirects to `cdn-lfs-*.modelscope.cn` |
@@ -126,8 +127,8 @@ flowchart LR
 A leading dot matches the domain and all of its subdomains. Both configs also deny private, loopback, link-local, and other special-use destinations, even for allowlisted names.
 
 <!-- dprint-ignore -->
-!!! warning "OAuth login depends on immich-server-proxy"
-    Entra ID is the only login method. If `immich-server-proxy` is down or its allowlist is wrong, OAuth discovery and token exchange fail and nobody can log in. `immich-server` waits for a healthy proxy before starting.
+!!! warning "OAuth login depends on Traefik and Pocket ID"
+    Pocket ID is the only login method. `immich-server` reaches `https://id.${DOMAINNAME}` directly through Traefik, not through `immich-server-proxy`: `extra_hosts` maps that name to Traefik's static `immich-ingress` address (see [Trusted Proxy](#trusted-proxy)) and `NO_PROXY` lists it, because the proxy denies private destinations. If Traefik or Pocket ID is down, nobody can start a new login; existing sessions stay valid. `immich-server` still waits for a healthy proxy before starting.
 
 #### Client Settings
 
@@ -135,7 +136,7 @@ A leading dot matches the domain and all of its subdomains. Both configs also de
 | - | - | - |
 | `immich-server` | `NODE_USE_ENV_PROXY` | `1` |
 | `immich-server` | `HTTP_PROXY`, `HTTPS_PROXY` | `http://immich-server-proxy:3128` |
-| `immich-server` | `NO_PROXY` | `localhost,127.0.0.1,immich-machine-learning` |
+| `immich-server` | `NO_PROXY` | `localhost,127.0.0.1,immich-machine-learning,id.${DOMAINNAME}` |
 | `immich-machine-learning` | `HTTP_PROXY`, `HTTPS_PROXY` | `http://immich-ml-proxy:3128` |
 | `immich-machine-learning` | `NO_PROXY` | `localhost,127.0.0.1` |
 
@@ -165,7 +166,7 @@ The proxies are deliberately per-service and not shared, so each allowlist stays
 
 `access_log` is disabled, so the proxies do not record denied requests. A denial surfaces in the client instead, as a `403` or tunnel connection error in `docker logs immich-machine-learning` or `docker logs immich-server`.
 
-A model download failure most likely means the upstream moved files to a CDN host that is not on the allowlist. To identify the host, temporarily set `access_log stdio:/dev/stdout` in `config/squid/ml.conf`, redeploy, retry the download, and read `docker logs immich-ml-proxy`. Add the host as described in [Adding an Allowed Host](#adding-an-allowed-host), then restore `access_log none`. An OAuth login failure follows the same pattern with `immich-server-proxy` and `config/squid/server.conf`.
+A model download failure most likely means the upstream moved files to a CDN host that is not on the allowlist. To identify the host, temporarily set `access_log stdio:/dev/stdout` in `config/squid/ml.conf`, redeploy, retry the download, and read `docker logs immich-ml-proxy`. Add the host as described in [Adding an Allowed Host](#adding-an-allowed-host), then restore `access_log none`. An OAuth login failure after an [Entra ID rollback](#rollback-to-entra-id) follows the same pattern with `immich-server-proxy` and `config/squid/server.conf`; Pocket ID logins do not use the proxy.
 
 ### Security Headers
 
@@ -282,7 +283,170 @@ The Traefik-facing network was the non-internal `immich-frontend` and is now the
 sudo docker network rm immich-frontend
 ```
 
+## Pocket ID Sign-In
+
+Immich supports one OAuth provider, and that provider is now
+[Pocket ID](pocket-id.md). Traefik Forward Auth stays the outer gate on
+`photos.${DOMAINNAME}`; `photos-mobile.${DOMAINNAME}` keeps relying on Immich's
+own login. Facts below were checked against the upstream source at tag
+`v3.4.3`, the pinned image version (`server/src/services/auth.service.ts`,
+`web/src/routes/auth/login/+page.svelte`).
+
+### How Account Linking Works
+
+On every OAuth login, Immich:
+
+1. Looks up the account whose `oauthId` equals the token `sub`
+2. Otherwise looks up the account with the same email. If that account already
+    has an `oauthId` (for example its Entra ID link), the login fails with
+    `OAuth authentication failed`; if not, Immich stores the new `sub` on it
+3. Otherwise creates a new account (`autoRegister: true`)
+
+Immich ignores `email_verified`. **User Settings → OAuth → Link to OAuth** is
+the explicit alternative: it stores the Pocket ID `sub` on the signed-in
+account, whatever the email, and refuses a `sub` that is already linked to
+another account.
+
+This deployment relies on the explicit link. Every existing account with an
+Entra ID link keeps its `oauthId` until its owner, while signed in, clicks
+**Unlink OAuth** and then **Link to OAuth**. Until then the email fallback in
+step 2 cannot take the account, because the stored Entra link makes the login
+fail instead. An account that never signed in through Entra has no `oauthId`
+and links by email on its first Pocket ID login, so compare its email before
+adding the user to a Pocket ID group. The per-app Pocket ID groups limit who
+can reach Immich's callback at all.
+
+### Logout
+
+Immich sends the user to Pocket ID's end-session endpoint with the stored
+`id_token_hint` but without `post_logout_redirect_uri`. Pocket ID then ends its
+session for this client and redirects to the client's first Logout Callback
+URL. That URL carries `?autoLaunch=0`, so Immich shows its login page instead of
+starting a new Pocket ID login right away. The Forward Auth session is separate
+and stays.
+
+### Owner Setup
+
+1. In Pocket ID (`https://id.${DOMAINNAME}`), open **Administration → Clients →
+    Add client** and set:
+
+    - Name: `Immich`
+    - **Callback URLs**, all three exactly:
+        - `https://photos.${DOMAINNAME}/auth/login`
+        - `https://photos.${DOMAINNAME}/user-settings` (used by **Link to OAuth**)
+        - `https://photos-mobile.${DOMAINNAME}/api/oauth/mobile-redirect`
+            (mobile app relay; do not add `app.immich:///oauth-callback`)
+    - **Logout Callback URLs**:
+        `https://photos.${DOMAINNAME}/auth/login?autoLaunch=0`
+    - **PKCE**: on (Immich always sends S256)
+    - **Public Client**: off
+    - **Logo**, **Light** slot (shown on the light theme): paste
+        `https://cdn.jsdelivr.net/gh/selfhst/icons/svg/immich.svg` into
+        **Search icons or paste an image URL** and choose **Use as light
+        logo**.
+    - **Logo**, **Dark** slot (shown on the dark theme): paste the same
+        `https://cdn.jsdelivr.net/gh/selfhst/icons/svg/immich.svg` and choose
+        **Use as dark logo**. The official multicolour pinwheel reads on both
+        themes and is what the Homepage tile uses (`sh-immich`); the white
+        `immich-light.svg` would drop the brand colours.
+
+    If a URL is rejected, use
+    `https://cdn.jsdelivr.net/gh/selfhst/icons/png/immich.png` instead.
+
+    Create the client and copy the Client ID and Client secret. Pocket ID shows
+    the secret only once. Set **Client Launch URL** to
+    `https://photos.${DOMAINNAME}` and save.
+2. Create the group `immich-users` if it does not exist yet, then follow
+    [Cutover Steps](#cutover-steps) 1 to 4: `immich-admins`
+    (`immich_role` = `admin`, with your own account) and `immich-users`
+    (`immich_role` = `user`). On the client's **Access** tab,
+    under **Allowed User Groups**, tick only these two groups (not
+    **All users**) and save.
+3. For every Pocket ID user who will use Immich, compare the Pocket ID email
+    with the Immich account email (**Administration → Users** in Immich), then
+    in Pocket ID open **Administration → Users**, select the user, click
+    **Mark as verified** (newer Pocket ID releases show an **Email address is
+    verified** checkbox instead), and click **Save**. Immich does not read the
+    flag, but other Pocket ID clients do. Do not turn on **Emails verified by
+    default**.
+4. Open `https://id.${DOMAINNAME}/.well-known/openid-configuration` and confirm
+    that `id_token_signing_alg_values_supported` lists `RS256` and
+    `token_endpoint_auth_methods_supported` lists `client_secret_post`, which
+    `config/immich.yaml` sets.
+5. Before merging, store both values from the repository root on the
+    workstation:
+
+    ```powershell
+    mise install sops
+    Invoke-SopsOp -File services/immich/secret.sops.env -Variable IMMICH_POCKET_ID_CLIENT_ID,IMMICH_POCKET_ID_CLIENT_SECRET
+    ```
+
+    The command opens the file in the editor with both keys added as empty
+    lines; fill them in and close the editor. It writes the values
+    SOPS-encrypted to `secret.sops.env`. Commit the re-encrypted file to the PR
+    branch. `immich-init` fails closed, and Immich does not start, if either
+    value is missing. Merge only with, or after, the
+    [Trusted Proxy](#trusted-proxy) change: Immich reaches Pocket ID through
+    Traefik's static `immich-ingress` address.
+6. Before deploying, make sure you are signed in to Immich in the browser you
+    will use for step 8, and ask every other existing user to stay signed in
+    too. Do not sign out: that session is how each account gets linked. Anyone
+    without a session uses [Lockout Recovery](#lockout-recovery).
+7. After merging, and after the Trusted Proxy network recreation, deploy on
+    svlnas with `dccd-app immich`.
+8. In the signed-in browser, open **User Settings → OAuth**, click
+    **Unlink OAuth** (removes the Entra ID link), then **Link to OAuth**, and complete
+    the Pocket ID login. You return to User Settings with the account linked.
+    Every other existing user does the same from their own signed-in session.
+9. Verify:
+
+    - Sign out: Pocket ID ends its session and returns you to Immich's login
+        page.
+    - Click **Login with Pocket ID**: you land in the same account with your
+        photos, and **Administration** is visible.
+    - Mobile app: sign out and back in, then upload a test photo.
+    - A Pocket ID user outside both groups is refused by Pocket ID.
+
+### Rollback to Entra ID
+
+1. Ask every user to stay signed in, then revert the Immich change
+    (`config/immich.yaml` `oauth` block and the `immich-server` `NO_PROXY` and
+    `extra_hosts` entries) and redeploy with `dccd-app immich`. The
+    `IMMICH_OAUTH_*` secrets and the Entra registration must still be valid.
+2. Each user, while signed in, clicks **Unlink OAuth** and then
+    **Link to OAuth**, which now links their Entra ID account. Users without a
+    session use [Lockout Recovery](#lockout-recovery) with Entra ID in place of
+    Pocket ID.
+
+### Lockout Recovery
+
+- **`OAuth authentication failed` after the switch:** the account still holds
+    its Entra ID link and its owner has no session to relink from. This is the
+    one owner-checked email link: compare the Pocket ID and Immich emails,
+    confirm the table and column, take a fresh backup, and clear the link for
+    that one account only if the backup succeeded. `docker start -a` waits for
+    the backup and returns its exit code, so a failed backup stops the update.
+    Then log in with Pocket ID, which links the account by email:
+
+    ```sh
+    sudo docker exec immich-db psql -U immich -d immich -c '\d "user"'
+    sudo docker start -a immich-db-backup &&
+        sudo docker exec immich-db psql -U immich -d immich -c "UPDATE \"user\" SET \"oauthId\" = NULL WHERE lower(email) = lower('you@example.com');"
+    ```
+
+- **Pocket ID down with no valid session:** set `passwordLogin.enabled` to
+    `true` in `config/immich.yaml`, redeploy, open
+    `https://photos.${DOMAINNAME}/auth/login?autoLaunch=0`, and sign in with the
+    account password. If the admin account has no usable
+    password, run `sudo docker exec -it immich-server immich-admin reset-admin-password`.
+    Revert the setting once Pocket ID works again.
+
 ## Entra ID App Registration
+
+Immich no longer signs in through Entra ID. Keep this registration and its
+`IMMICH_OAUTH_*` secrets valid only for the
+[rollback to Entra ID](#rollback-to-entra-id), or recreate it with these steps
+after a rebuild.
 
 Create an App Registration in the [Azure Portal](https://portal.azure.com/) → **Microsoft Entra ID → App registrations → New registration**:
 
@@ -333,14 +497,12 @@ A missing claim therefore changes nothing, and a new account is never an admin u
 
 Browser access still passes Traefik Forward Auth before Immich's own OIDC login. Role sync only controls the admin flag inside Immich.
 
-### Current State: Microsoft Entra ID
+### Current State
 
-Immich on `main` still logs in through Microsoft Entra ID, which does not emit `immich_role`. Role sync has no effect, and admin access stays managed in the Immich web UI:
-
-- **First user**: the onboarding wizard (first boot) creates an admin account
-- **Subsequent admins**: **Administration → Users → Edit user → toggle Admin**
-
-The move to Pocket ID is in draft PR [#1145](https://github.com/DevSecNinja/truenas-apps/pull/1145), which adds a Pocket ID `Immich` OIDC client with Allowed User Groups `immich-users`. Role sync becomes active once Immich logs in through Pocket ID.
+Immich logs in through Pocket ID, so role sync is active for every account
+whose token carries `immich_role`. Admin access follows the Pocket ID groups
+below; a manual admin toggle in the Immich UI lasts only until that user's next
+login.
 
 ### Pocket ID Group Design
 
@@ -367,7 +529,8 @@ This gives the following properties:
 
 ### Cutover Steps
 
-Complete these before the first Pocket ID login after PR #1145 is deployed, or right away if it already is:
+Steps 1 to 4 are part of [Owner Setup](#owner-setup) step 2 and must be
+complete before the first Pocket ID login:
 
 1. In Pocket ID, create the group `immich-admins`
 2. Add your own account to `immich-admins` and remove it from `immich-users`
@@ -395,15 +558,15 @@ The next login re-applies the claim, so this only lasts if the group membership 
 
 ## First-Run Setup
 
-1. Complete the [Entra ID App Registration](#entra-id-app-registration) above and populate `secret.sops.env`
+1. Create the Pocket ID client, groups and claims with [Owner Setup](#owner-setup) steps 1 to 5 and populate `secret.sops.env`
 2. Deploy the stack and confirm `immich-init` exits cleanly (no unresolved placeholder errors in its logs) before `immich-server` starts
 3. Navigate to `https://photos.<DOMAINNAME>` — you will be presented with an **onboarding wizard** asking
     for Admin Email, Password, and Name. This is Immich's hardcoded first-boot flow that fires when there
     are zero users in the database. It runs before `autoLaunch` applies and cannot be bypassed via config.
-    - Enter your **real email address** (must match what Entra returns as the `email` claim in your OAuth token)
+    - Enter your **real email address** (must match the `email` claim Pocket ID sends for your user)
     - Set any password — it will be immediately unusable for login since `passwordLogin: false` is set in `config/immich.yaml`
-4. After completing the wizard, all subsequent visits will trigger the `autoLaunch` OAuth redirect to Microsoft
-5. Log in via OAuth — Immich links the OAuth identity to the admin account by matching the email claim
+4. After completing the wizard, all subsequent visits will trigger the `autoLaunch` OAuth redirect to Pocket ID
+5. Log in via OAuth — Immich links the OAuth identity to the admin account by matching the email claim, because the new account has no `oauthId` yet
 6. Verify hardware transcoding is working by uploading a test video and checking the Jobs page in the admin panel
 
 ## Volumes
@@ -428,6 +591,8 @@ To add or change values, run `sops services/immich/secret.sops.env`.
 | `IMMICH_REDIS_PASSWORD` | Valkey (Redis) password |
 | `DB_ENC_PASSPHRASE` | Encryption passphrase for database backups |
 | `NOTIFICATIONS_EMAIL_*` | SMTP settings for backup job email alerts |
-| `IMMICH_OAUTH_CLIENT_ID` | Entra ID app registration client ID |
-| `IMMICH_OAUTH_CLIENT_SECRET` | Entra ID app registration client secret |
-| `IMMICH_OAUTH_ISSUER_URL` | Entra ID OIDC issuer — `https://login.microsoftonline.com/<TENANT_ID>/v2.0` |
+| `IMMICH_POCKET_ID_CLIENT_ID` | Pocket ID `Immich` client ID; `immich-init` fails closed if it is missing |
+| `IMMICH_POCKET_ID_CLIENT_SECRET` | Pocket ID `Immich` client secret; `immich-init` fails closed if it is missing |
+| `IMMICH_OAUTH_CLIENT_ID` | Entra ID app registration client ID, kept for the [rollback](#rollback-to-entra-id) |
+| `IMMICH_OAUTH_CLIENT_SECRET` | Entra ID app registration client secret, kept for the rollback |
+| `IMMICH_OAUTH_ISSUER_URL` | Entra ID OIDC issuer (`https://login.microsoftonline.com/<TENANT_ID>/v2.0`), kept for the rollback |

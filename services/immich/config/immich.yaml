@@ -151,8 +151,8 @@ metadata:
     import: false
 
 newVersionCheck:
-  # Disabled: the server has no general internet egress (only the OAuth
-  # allowlist via immich-server-proxy). Renovate tracks new Immich releases.
+  # Disabled: the server has no general internet egress (only the Entra ID
+  # rollback allowlist via immich-server-proxy). Renovate tracks new Immich releases.
   enabled: false
 
 nightlyTasks:
@@ -177,15 +177,17 @@ notifications:
       username: ""
 
 oauth:
-  # Entra ID — issuer URL format: https://login.microsoftonline.com/<TENANT_ID>/v2.0
+  # Pocket ID, reached through Traefik (compose.yaml extra_hosts). Immich supports a
+  # single OAuth provider. It links an existing user by email only while the user's
+  # stored oauthId is empty, so accounts are linked from User Settings (see README).
   autoLaunch: true
   autoRegister: true
-  buttonText: Login with Microsoft
-  clientId: ${IMMICH_OAUTH_CLIENT_ID}
-  clientSecret: ${IMMICH_OAUTH_CLIENT_SECRET}
+  buttonText: Login with Pocket ID
+  clientId: ${IMMICH_POCKET_ID_CLIENT_ID}
+  clientSecret: ${IMMICH_POCKET_ID_CLIENT_SECRET}
   defaultStorageQuota: null
   enabled: true
-  issuerUrl: ${IMMICH_OAUTH_ISSUER_URL}
+  issuerUrl: https://id.${DOMAINNAME}
   # Mobile app OAuth callback relay — bypasses Traefik forward-auth (mobile uses Bearer tokens, not browser sessions)
   mobileOverrideEnabled: true
   mobileRedirectUri: https://photos-mobile.${DOMAINNAME}/api/oauth/mobile-redirect
@@ -194,7 +196,7 @@ oauth:
   # array. "admin" grants admin, "user" revokes it, and a missing claim (or any other
   # value) leaves the stored role unchanged, so a new account is never an admin unless
   # the identity provider sends "admin". Pocket ID sends it from per-group custom
-  # claims (see README "Role Sync"); Entra ID does not emit immich_role.
+  # claims (see README "Role Sync").
   roleClaim: immich_role
   scope: openid email profile
   signingAlgorithm: RS256
