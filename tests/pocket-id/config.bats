@@ -392,3 +392,17 @@ pocket_compose_config() {
   assert_success
   assert_output "true"
 }
+
+@test "config: Pocket ID trusts X-Forwarded-For only from Traefik's static frontend address" {
+  local ip subnet ip_range
+  ip="$(yq -r '.services.traefik.networks["pocket-id-frontend"].ipv4_address' "${TRAEFIK_COMPOSE_FILE}")"
+  subnet="$(yq -r '.networks["pocket-id-frontend"].ipam.config[0].subnet' "${POCKET_COMPOSE_FILE}")"
+  ip_range="$(yq -r '.networks["pocket-id-frontend"].ipam.config[0].ip_range' "${POCKET_COMPOSE_FILE}")"
+  # "true" would trust every peer (0.0.0.0/0, ::/0).
+  assert_equal "$(yq -r '.services["pocket-id"].environment.TRUST_PROXY' "${POCKET_COMPOSE_FILE}")" "${ip}"
+  # Inside the pinned subnet, outside Docker's dynamic range.
+  run python3 -c 'import ipaddress, sys
+ip, net, dyn = ipaddress.ip_address(sys.argv[1]), ipaddress.ip_network(sys.argv[2]), ipaddress.ip_network(sys.argv[3])
+sys.exit(0 if ip in net and ip not in dyn and ip != net.broadcast_address and dyn.subnet_of(net) else 1)' "${ip}" "${subnet}" "${ip_range}"
+  assert_success
+}

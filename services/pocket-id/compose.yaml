@@ -69,8 +69,10 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       DB_CONNECTION_STRING: /app/data/pocket-id.db
       FILE_BACKEND: database
-      # Only the dedicated Traefik bridge may reach this unexposed listener.
-      TRUST_PROXY: "true"
+      # Only Traefik's static address on pocket-id-frontend may set
+      # X-Forwarded-For; keep it in step with the network IPAM and Traefik's
+      # ipv4_address. "true" would trust every peer (0.0.0.0/0).
+      TRUST_PROXY: 172.30.100.254
       ALLOW_INSECURE_CALLBACK_URLS: "false"
       ANALYTICS_DISABLED: "true"
       VERSION_CHECK_DISABLED: "true"
@@ -225,3 +227,10 @@ networks:
     name: pocket-id-frontend
     enable_ipv6: false
     driver: bridge
+    ipam:
+      # Fixed subnet so Traefik's static address (.254) can be the only
+      # TRUST_PROXY entry. ip_range keeps dynamic allocation to .250-.251, so
+      # the static address cannot go to another container.
+      config:
+        - subnet: 172.30.100.248/29
+          ip_range: 172.30.100.248/30
