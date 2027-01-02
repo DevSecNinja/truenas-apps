@@ -459,8 +459,9 @@ EOF
     assert_failure 1
     assert_line "event=error step=replication.query"
     # Each failed SMART read says why: smartctl's exit code, then the JSON
-    # exit status and message, or jq's exit code and first error line.
-    assert_line --regexp "^event=error step=smartctl:nvme0n1 rc=0 jq_rc=[1-9][0-9]* bytes=8 msg=jq:_[^ ]*[Ii]nvalid[^ ]*$"
+    # exit status and message, or jq's exit code and first error line (jq 1.6,
+    # as on TrueNAS, prints it without the "jq: " prefix).
+    assert_line --regexp "^event=error step=smartctl:nvme0n1 rc=0 jq_rc=[1-9][0-9]* bytes=8 msg=(jq:_)?parse_error:_Invalid_[^ ]*$"
     assert_line "event=error step=smartctl:sdc rc=0 exit_status=2 msg=Smartctl_open_device:_/dev/sdc_failed:_No_such_device"
     refute_line --partial "event=smart dev=sdc"
     # The partial read keeps its data and is counted as a failure too.
