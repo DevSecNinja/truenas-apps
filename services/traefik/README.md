@@ -21,7 +21,7 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 
 - **Image**: [traefik](https://github.com/traefik/traefik) (official)
 - **User/Group**: `3100:3100` (`svc-app-traefik`)
-- **Networks**: Joins every service's frontend network individually for per-service isolation (see [Architecture](../ARCHITECTURE.md#networking-per-service-isolation)), plus the internal `api-<consumer>` networks of the [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) (currently `api-openclaw` at static address `172.30.100.46` with alias `karakeep.internal-api`, and `api-trek` at static address `172.30.100.38` with aliases `dawarich.internal-api`, `airtrail.internal-api` and `immich.internal-api`). The internal `airtrail-frontend` network carries alias `id.${DOMAINNAME}` so AirTrail reaches the Pocket ID issuer through Traefik (AirTrail is not deployed yet)
+- **Networks**: Joins every service's frontend network individually for per-service isolation (see [Architecture](../ARCHITECTURE.md#networking-per-service-isolation)), plus the internal `api-<consumer>` networks of the [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) (currently `api-openclaw` at static address `172.30.100.46` with alias `karakeep.internal-api`, and `api-trek` at static address `172.30.100.38` with aliases `dawarich.internal-api`, `airtrail.internal-api` and `immich.internal-api`). The internal `airtrail-frontend` and `sure-frontend` networks carry alias `id.${DOMAINNAME}` so AirTrail and Sure reach the Pocket ID issuer through Traefik (AirTrail is not deployed yet)
 - **Ports**: `80` (HTTP → HTTPS redirect), `443` (HTTPS), `8444` (internal monitoring entrypoint — not published), `8082` (internal metrics entrypoint — not published), `8446` (`internal-api` entrypoint, not published)
 - **Reverse proxy**: Self-proxied dashboard with `chain-auth@file` middleware
 
@@ -87,7 +87,7 @@ To find rejected requests, search the access log (see [Access Log](#access-log))
 docker logs --since 1h traefik 2>&1 | grep '" 400 '
 ```
 
-`trek-rtr`, `pocket-id-rtr`, `dawarich-auth-rtr` and `home-assistant-webhook-rtr` disable their access logs, and the `monitoring` and `metrics` entrypoints have none, so 400s there do not appear. To add an exemption, follow the steps in [Encoded Characters in Request Paths](../ARCHITECTURE.md#encoded-characters-in-request-paths).
+`trek-rtr`, `pocket-id-rtr`, `dawarich-auth-rtr`, `sure-auth-rtr` and `home-assistant-webhook-rtr` disable their access logs, and the `monitoring` and `metrics` entrypoints have none, so 400s there do not appear. To add an exemption, follow the steps in [Encoded Characters in Request Paths](../ARCHITECTURE.md#encoded-characters-in-request-paths).
 
 ### Access Log
 
@@ -105,6 +105,7 @@ These routers set `observability.accesslogs=false`, either because a credential 
 | `home-assistant-webhook-rtr` | The webhook ID in `/api/webhook/` is the credential (Companion app, Gatus custom alerts) |
 | `pocket-id-monitor` | Same as `pocket-id-rtr`; the `monitoring` entrypoint already has no access log |
 | `pocket-id-rtr` | Rejected recovery-token paths carry the token |
+| `sure-auth-rtr` | The OIDC callback query string carries the authorization code and state (defense in depth) |
 | `trek-rtr` | A rejected invitation `token` sits in the path (`/api/auth/invite/:token`) |
 
 Failed requests on these routers do not appear in the access log. `tests/traefik/config.bats` checks the query-string setting and the Home Assistant webhook router.

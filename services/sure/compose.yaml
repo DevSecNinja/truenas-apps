@@ -1,0 +1,395 @@
+---
+# Sure: self-hosted personal finance (https://github.com/we-promise/sure),
+# the community fork of Maybe Finance.
+#
+# ADOPTION STATUS: image gate cleared by an owner-approved, dated exception for
+# the Sure 2026.12.9 image, expiring 2027-01-15 (.trivyignore.yaml; gate
+# record in #1845).
+#
+# Persistent state:
+#   ./data/db       PostgreSQL (database; backup sidecar follows in #1845 layer 2)
+#   ./data/storage  uploaded statements and attachments (critical mutable file
+#                   state; ZFS snapshots)
+# Redis holds only the Sidekiq queue and the Rails cache (no persistence).
+x-sure-environment: &sure-environment
+  RAILS_ENV: production
+  SELF_HOSTED: "true"
+  BINDING: 0.0.0.0
+  PORT: "3000"
+  # Traefik terminates TLS and sets X-Forwarded-Proto: https. assume_ssl keeps
+  # cookies secure and origins https; force_ssl would only add a redirect and
+  # HSTS that Traefik already handles.
+  RAILS_FORCE_SSL: "false"
+  RAILS_ASSUME_SSL: "true"
+  APP_DOMAIN: sure.${DOMAINNAME}
+  # Turns on Rails host authorization (DNS-rebinding protection). /up is
+  # exempt upstream, so the healthcheck on 127.0.0.1 keeps working.
+  ALLOWED_HOSTS: sure.${DOMAINNAME}
+  ALLOWED_ORIGINS: https://sure.${DOMAINNAME}
+  ONBOARDING_STATE: invite_only
+  DB_HOST: sure-db
+  DB_PORT: "5432"
+  POSTGRES_USER: sure
+  POSTGRES_PASSWORD: ${SURE_DB_PASSWORD}
+  POSTGRES_DB: sure
+  REDIS_URL: redis://:${SURE_REDIS_PASSWORD}@sure-redis:6379/1
+  SECRET_KEY_BASE: ${SURE_SECRET_KEY_BASE}
+  # Explicit Active Record encryption keys instead of the derivation from
+  # SECRET_KEY_BASE. Set before the first start; never change afterwards.
+  ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY: ${SURE_AR_ENCRYPTION_PRIMARY_KEY}
+  ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY: ${SURE_AR_ENCRYPTION_DETERMINISTIC_KEY}
+  ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT: ${SURE_AR_ENCRYPTION_KEY_DERIVATION_SALT}
+  # Native Pocket ID sign-in behind the Forward Auth gate. Local passwords are
+  # off; the first account is created on the first Pocket ID sign-in (JIT).
+  # The Pocket ID client is limited to the owner group.
+  OIDC_ISSUER: https://id.${DOMAINNAME}
+  OIDC_CLIENT_ID: ${SURE_OIDC_CLIENT_ID:-}
+  OIDC_CLIENT_SECRET: ${SURE_OIDC_CLIENT_SECRET:-}
+  OIDC_REDIRECT_URI: https://sure.${DOMAINNAME}/auth/openid_connect/callback
+  OIDC_BUTTON_LABEL: Sign in with Pocket ID
+  AUTH_LOCAL_LOGIN_ENABLED: "false"
+  AUTH_LOCAL_ADMIN_OVERRIDE_ENABLED: "false"
+  AUTH_JIT_MODE: create_and_link
+  # No AI provider and no MCP token: nothing leaves the host. Sure otherwise
+  # sends daily UI usage to its bundled PostHog project from the server and the
+  # browser (config/initializers/00_posthog.rb).
+  POSTHOG_FEEDBACK_ENABLED: "false"
+  OPENAI_ACCESS_TOKEN: ""
+  MCP_API_TOKEN: ""
+  MCP_USER_EMAIL: ""
+  HOME: /tmp
+
+services:
+  # Refuses to start with an empty or unfilled secret, then gives ./data/storage
+  # to svc-app-sure. Never touches ./config.
+  sure-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: sure-init
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Required to assign ./data/storage to svc-app-sure (3151)
+      - FOWNER # Required to tighten permissions after the ownership change
+      - DAC_OVERRIDE # Required to traverse ./data/storage if previously chowned away from root
+    read_only: true
+    command:
+      - "sh"
+      - "-c"
+      - |-
+        for value in \
+          "$${DOMAINNAME:-}" \
+          "$${SURE_SECRET_KEY_BASE:-}" \
+          "$${SURE_DB_PASSWORD:-}" \
+          "$${SURE_REDIS_PASSWORD:-}" \
+          "$${SURE_AR_ENCRYPTION_PRIMARY_KEY:-}" \
+          "$${SURE_AR_ENCRYPTION_DETERMINISTIC_KEY:-}" \
+          "$${SURE_AR_ENCRYPTION_KEY_DERIVATION_SALT:-}" \
+          "$${SURE_OIDC_CLIENT_ID:-}" \
+          "$${SURE_OIDC_CLIENT_SECRET:-}"; do
+          if [ -z "$${value}" ] || [ "$${value}" = "CHANGE_ME" ] || [ "$${value}" = "GENERATE" ]; then
+            echo "ERROR: Sure secrets contain an empty, CHANGE_ME or GENERATE value" >&2
+            exit 1
+          fi
+        done
+        case "$${SURE_REDIS_PASSWORD}" in
+          *[!A-Za-z0-9]*)
+            echo "ERROR: SURE_REDIS_PASSWORD must be alphanumeric (it is embedded in REDIS_URL)" >&2
+            exit 1
+            ;;
+        esac
+        chown -R 3151:3151 /storage &&
+        chmod -R u=rwX,g=rwX,o= /storage
+    volumes:
+      - ./data/storage:/storage
+
+  # Runs db:prepare (migrations) on start, then Puma.
+  sure:
+    image: ghcr.io/we-promise/sure:2026.12.9@sha256:e0b7770bfcbeb6ea02a9508bd53b12ee20822c1c43111c7e73a204210ab99d67
+    container_name: sure
+    depends_on:
+      sure-init:
+        condition: service_completed_successfully
+      sure-db:
+        condition: service_healthy
+      sure-redis:
+        condition: service_healthy
+    # The image user is rails (1000); svc-app-sure owns ./data/storage instead.
+    user: "3151:3151"
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      <<: *sure-environment
+    deploy:
+      update_config:
+        order: stop-first # Migrations must complete before the replacement serves traffic
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    stop_grace_period: 30s
+    networks:
+      - sure-frontend
+      - sure-backend
+    mem_limit: ${MEM_LIMIT:-1024m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /rails/tmp:mode=1777
+    volumes:
+      - ./data/storage:/rails/storage
+    healthcheck:
+      test:
+        - "CMD"
+        - "curl"
+        - "-fsS"
+        - "-o"
+        - "/dev/null"
+        - "http://127.0.0.1:3000/up"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    labels:
+      # Homepage
+      - homepage.group=Productivity
+      - homepage.name=Sure
+      - homepage.icon=sure.svg
+      - homepage.href=https://sure.${DOMAINNAME}
+      - homepage.description=Personal Finance
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=sure-frontend"
+      ## Browser access: Forward Auth outside, Pocket ID OIDC inside.
+      - "traefik.http.routers.sure-rtr.rule=Host(`sure.${DOMAINNAME}`)"
+      - "traefik.http.routers.sure-rtr.entrypoints=https"
+      - "traefik.http.routers.sure-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.sure-rtr.service=sure-svc"
+      - "traefik.http.services.sure-svc.loadbalancer.server.port=3000"
+      ## The Pocket ID callback carries the authorization code and state in
+      ## the query string. Same Forward Auth chain, but no 4xx/5xx access log.
+      - "traefik.http.routers.sure-auth-rtr.rule=Host(`sure.${DOMAINNAME}`) && Path(`/auth/openid_connect/callback`)"
+      - "traefik.http.routers.sure-auth-rtr.entrypoints=https"
+      - "traefik.http.routers.sure-auth-rtr.priority=90"
+      - "traefik.http.routers.sure-auth-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.sure-auth-rtr.observability.accesslogs=false"
+      - "traefik.http.routers.sure-auth-rtr.service=sure-svc"
+      ## Monitoring (Gatus, internal entrypoint, exact health path only)
+      - "traefik.http.routers.sure-monitor.rule=Host(`sure.${DOMAINNAME}`) && Path(`/up`) && Method(`GET`)"
+      - "traefik.http.routers.sure-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.sure-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.sure-monitor.service=sure-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/up"
+      - "gatus.headers.Host=sure.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 2000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+
+  # Sidekiq: imports, syncs, rules and scheduled jobs.
+  sure-worker:
+    image: ghcr.io/we-promise/sure:2026.12.9@sha256:e0b7770bfcbeb6ea02a9508bd53b12ee20822c1c43111c7e73a204210ab99d67
+    container_name: sure-worker
+    command:
+      - "bundle"
+      - "exec"
+      - "sidekiq"
+    depends_on:
+      sure-init:
+        condition: service_completed_successfully
+      sure:
+        condition: service_healthy
+      sure-db:
+        condition: service_healthy
+      sure-redis:
+        condition: service_healthy
+    user: "3151:3151"
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      <<: *sure-environment
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    stop_grace_period: 30s
+    networks:
+      - sure-backend
+    mem_limit: ${WORKER_MEM_LIMIT:-1024m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /rails/tmp:mode=1777
+    volumes:
+      - ./data/storage:/rails/storage
+    healthcheck:
+      test:
+        - "CMD"
+        - "ruby"
+        - "-e"
+        - "exit(File.binread('/proc/1/cmdline').include?('sidekiq') ? 0 : 1)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # Queue and cache only: no RDB or AOF. A lost queued job (sync, import
+  # step) is retried from the UI.
+  sure-redis:
+    image: dhi.io/redis:8.12.2-debian13@sha256:724ac4594cec40da9c9a070bdb1b8aa2b8c47aee8cc79f31ca83e1c22096ed98
+    container_name: sure-redis
+    # The DHI image's entrypoint is tini, not redis-server.
+    entrypoint:
+      - "redis-server"
+    command:
+      - "--save"
+      - ""
+      - "--appendonly"
+      - "no"
+      - "--requirepass"
+      - "${SURE_REDIS_PASSWORD}"
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - sure-backend
+    mem_limit: ${REDIS_MEM_LIMIT:-128m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      # Exec form: the DHI image has no shell.
+      test:
+        - "CMD"
+        - "redis-cli"
+        - "--no-auth-warning"
+        - "-a"
+        - "${SURE_REDIS_PASSWORD}"
+        - "ping"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # pgautoupgrade starts as root to perform data-directory upgrade operations
+  # before handing off to Postgres. cap_drop: ALL would break that process.
+  sure-db-upgrade:
+    image: docker.io/pgautoupgrade/pgautoupgrade:18.6-alpine@sha256:722599f0fe6483f2a97e765066e23122a780b4ea221287edfaaf67268af6757a
+    container_name: sure-db-upgrade
+    # Gated on the secret guard: an empty data directory initialized with a
+    # GENERATE or empty SURE_DB_PASSWORD keeps it on later starts.
+    depends_on:
+      sure-init:
+        condition: service_completed_successfully
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      - POSTGRES_DB=sure
+      - POSTGRES_USER=sure
+      - POSTGRES_PASSWORD=${SURE_DB_PASSWORD}
+      - PGAUTO_ONESHOT=yes
+    restart: "no"
+    network_mode: none
+    mem_limit: ${DB_MEM_LIMIT:-512m}
+    pids_limit: 100
+    shm_size: 128mb
+    security_opt:
+      - no-new-privileges=true
+    volumes:
+      - ./data/db:/var/lib/postgresql
+
+  # Postgres starts as root and uses gosu to switch to the postgres user during
+  # startup. cap_drop: ALL would break that privilege transition.
+  sure-db:
+    image: docker.io/library/postgres:18.6-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+    container_name: sure-db
+    depends_on:
+      sure-init:
+        condition: service_completed_successfully
+      sure-db-upgrade:
+        condition: service_completed_successfully
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      - POSTGRES_DB=sure
+      - POSTGRES_USER=sure
+      - POSTGRES_PASSWORD=${SURE_DB_PASSWORD}
+      - POSTGRES_INITDB_ARGS=--data-checksums
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - sure-backend
+    mem_limit: ${DB_MEM_LIMIT:-512m}
+    pids_limit: 100
+    shm_size: 128mb
+    security_opt:
+      - no-new-privileges=true
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+    volumes:
+      - ./data/db:/var/lib/postgresql
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "pg_isready -d $${POSTGRES_DB} -U $${POSTGRES_USER}"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+networks:
+  # Internal: Sure has no direct internet route. Traefik joins it for the
+  # browser and monitor routers, and carries the id.${DOMAINNAME} alias so the
+  # app reaches the Pocket ID issuer through Traefik.
+  sure-frontend:
+    name: sure-frontend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+  sure-backend:
+    name: sure-backend
+    enable_ipv6: false
+    internal: true
