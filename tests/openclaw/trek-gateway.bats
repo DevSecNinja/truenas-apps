@@ -42,6 +42,8 @@ trek-api-openclaw'
 @test "the TREK bridge package pins mcp-remote exactly and installs without scripts" {
   run jq -r '.dependencies | keys | join(",")' "${PKG}/package.json"
   assert_output 'mcp-remote'
+  run jq -c '[.optionalDependencies, .peerDependencies | length]' "${PKG}/package.json"
+  assert_output '[0,0]'
   # Renovate bumps the pin, so compare the lockfile with the manifest, not a literal.
   # Compact JSON keeps the quotes and escapes, so run cannot strip a trailing newline.
   run jq -c '.dependencies["mcp-remote"]' "${PKG}/package.json"
