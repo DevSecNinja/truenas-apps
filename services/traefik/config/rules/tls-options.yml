@@ -12,3 +12,21 @@ tls:
         - CurveP521
         - CurveP384
       sniStrict: true
+    # YourOwnWeigh's scale host (wbs.${DOMAINNAME}) only, applied by its one
+    # router. The Withings Body+ TLS stack is undocumented beyond what
+    # YourOwnWeigh patched (signature schemes, 4 KiB records): it is not known
+    # to offer P-384, P-521 or ML-KEM, so this option adds X25519 and P-256
+    # after the hybrid. TLS 1.2 stays allowed with ECDHE-ECDSA AEAD suites
+    # only, because the scale's minimum version is not documented. The host
+    # serves only POST on the scale paths, from the scale's fixed IP.
+    yourownweigh-scale:
+      minVersion: VersionTLS12
+      cipherSuites:
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+      curvePreferences:
+        - X25519MLKEM768
+        - X25519
+        - CurveP256
+      sniStrict: true

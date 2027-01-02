@@ -182,6 +182,21 @@ certificatesResolvers:
         resolvers:
           - "1.1.1.1:53"
           - "1.0.0.1:53"
+  # ECDSA P-256 certificates for clients that cannot take the RSA-4096
+  # wildcard (dns-cloudflare uses Traefik's default key type). The Withings
+  # Body+ on YourOwnWeigh firmware aborts any TLS handshake record over 4096
+  # bytes. Only routers that name this resolver get its certificate; the
+  # wildcard stays as it is. Its own storage file, so it can never touch the
+  # wildcard's acme.json.
+  dns-cloudflare-ec256:
+    acme:
+      storage: "/acme/acme-ec256.json"
+      keyType: EC256
+      dnsChallenge:
+        provider: "cloudflare"
+        resolvers:
+          - "1.1.1.1:53"
+          - "1.0.0.1:53"
 
 accessLog:
   filters:

@@ -27,7 +27,7 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 
 ### Key Features
 
-- **Automatic TLS**: Wildcard certificate for `*.${DOMAINNAME}` via Cloudflare DNS challenge (`dns-cloudflare` resolver)
+- **Automatic TLS**: Wildcard certificate for `*.${DOMAINNAME}` via Cloudflare DNS challenge (`dns-cloudflare` resolver). A second resolver issues ECDSA certificates for clients that cannot take the wildcard; see [Certificate Resolvers](#certificate-resolvers)
 - **Post-quantum key exchange**: The default TLS options offer the hybrid `X25519MLKEM768` and `SecP384r1MLKEM1024` key exchanges before the classical `CurveP521` and `CurveP384`. A connection that negotiates a hybrid is protected against "harvest now, decrypt later": traffic recorded today cannot be decrypted later with a quantum computer. Clients without ML-KEM support fall back to a classical curve, and those connections get no post-quantum protection. An explicit `curvePreferences` replaces Go's default list, so every TLS option that sets one must include a hybrid; `tests/traefik/config.bats` enforces this.
 - **Docker provider**: Auto-discovers services from Docker labels via socket proxy
 - **Per-service networks**: Each service gets its own frontend network — containers can only talk to Traefik, not to each other
@@ -42,7 +42,7 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 
 | Container | Role |
 | - | - |
-| `traefik-init` | One-shot init: creates `acme.json`, chowns `./data/acme` to `3100:3100`, sets `600` permissions |
+| `traefik-init` | One-shot init: creates `acme.json` and `acme-ec256.json`, chowns `./data/acme` to `3100:3100`, sets `700` on the directory and `600` on both files |
 | `traefik` | Reverse proxy — routes traffic to all services, manages TLS certificates |
 | `traefik-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`) |
 
@@ -54,10 +54,29 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 | `config/rules/middlewares.yml` | Middlewares (rate limiting, headers, IP allowlists, forward-auth, encoded characters) |
 | `config/rules/middlewares-chains.yml` | Middleware chains (`chain-auth`, `chain-no-auth` and per-service variants) |
 | `config/rules/routers-internal.yml` | File-provider router for Prometheus `/metrics` on the `metrics` entrypoint (`manualRouting: true`) |
-| `config/rules/tls-options.yml` | Default TLS options: TLS 1.3 only, strict SNI and key exchange curves |
-| `data/acme/acme.json` | Let's Encrypt certificate store (runtime, `600` permissions) |
+| `config/rules/tls-options.yml` | Default TLS options (TLS 1.3 only, strict SNI and key exchange curves) and per-client options; see [Certificate Resolvers](#certificate-resolvers) |
+| `data/acme/acme.json` | Let's Encrypt certificate store for `dns-cloudflare` (runtime, `600` permissions) |
+| `data/acme/acme-ec256.json` | Let's Encrypt certificate store for `dns-cloudflare-ec256` (runtime, `600` permissions) |
 
 The `https` entrypoint raises `readTimeout` to `600s` so large uploads (Immich videos) are not cut off at Traefik's 60s default, and keeps `writeTimeout` at `0s` (no limit) for long downloads and streams. See [Entrypoint Timeouts](../ARCHITECTURE.md#entrypoint-timeouts).
+
+### Certificate Resolvers
+
+Both resolvers use the Cloudflare DNS challenge. Each has its own storage file,
+so the ECDSA resolver can never touch the wildcard's `acme.json`.
+
+| Resolver | Key type | Storage | Used by |
+| - | - | - | - |
+| `dns-cloudflare` | Traefik default (RSA-4096) | `/acme/acme.json` | Wildcard `*.${DOMAINNAME}`, requested by `traefik-rtr` and served to every other router on that domain |
+| `dns-cloudflare-ec256` | `EC256` (ECDSA P-256) | `/acme/acme-ec256.json` | Only routers that name it in `tls.certresolver`; currently `yourownweigh-scale-rtr` for `wbs.${DOMAINNAME}` |
+
+A router that needs a client-specific TLS setup names its own option from
+`config/rules/tls-options.yml`:
+
+| TLS option | Settings | Used by |
+| - | - | - |
+| `default` | TLS 1.3 only; curves `X25519MLKEM768`, `SecP384r1MLKEM1024`, `CurveP521`, `CurveP384`; `sniStrict` | Every router without its own option |
+| `yourownweigh-scale` | TLS 1.2 or later; ECDHE-ECDSA AEAD suites only (AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305); curves `X25519MLKEM768`, `X25519`, `CurveP256`; `sniStrict` | `yourownweigh-scale-rtr`. The Withings Body+ accepts handshake records of at most 4096 bytes and is not known to offer P-384, P-521 or ML-KEM. See [YourOwnWeigh](yourownweigh.md#tls-for-the-scale) |
 
 ### Encoded Characters
 

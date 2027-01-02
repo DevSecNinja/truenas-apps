@@ -1093,6 +1093,7 @@ on its own, the sidecar waits up to 15 minutes for the loader's advisory lock
 | TREK | SQLite | `trek-db-backup` | nfrastack 4.9.2 | GPG | `services/trek/backups/db-backup/` |
 | Unifi | MongoDB | `unifi-db-backup` | tiredofit v4 | GPG | `services/unifi/backups/db-backup/` |
 | Warehouse | PostgreSQL | `warehouse-db-backup` | nfrastack 4.9.2 | GPG | `services/warehouse/backups/db-backup/` |
+| YourOwnWeigh | SQLite | `yourownweigh-db-backup` | tiredofit v4 | GPG | `services/yourownweigh/backups/db-backup/` |
 
 ### Pocket ID Coverage and Restore
 
@@ -2532,6 +2533,8 @@ backs up the named database engine, not arbitrary files on the volume).
 | Unifi | `./data/config` | **Critical mutable file state** (controller runtime config, SSH host keys, cert store) | vm-pool 3-layer | **Not** included in `unifi-db-backup`'s MongoDB dump. |
 | Unifi | `./backups/autobackup` | Application-native backup (UniFi's own periodic `.unf` export) | vm-pool 3-layer | A genuine extra protection layer from UniFi itself, but it is **not** independent of the host — it lands on the same vm-pool dataset and is not encrypted or restore-tested by this repo. |
 | Warehouse | `/mnt/vm-pool/warehouse-inbox` (dataset `vm-pool/warehouse-inbox`) | **Critical mutable file state** (export files) until a backup includes them; redundant afterwards | Unverified; separate `vm-pool` dataset | Read-only to `warehouse-load`. Once loaded, `meta.raw_record` holds every record (without dropped profile keys). Keep original exports elsewhere until a successful `warehouse-db-backup` job ran after the load. |
+| YourOwnWeigh | `./data/bootstrap-token.txt` | **Critical mutable file state** (first-admin bootstrap token, mode `0600`, valid until the first admin exists) | vm-pool 3-layer; not provisioned yet | Not included in `yourownweigh-db-backup`'s SQLite backup. See [YourOwnWeigh](services/yourownweigh.md#persistent-state). |
+| YourOwnWeigh | `./data/bridge-pairing.json` | **Critical mutable file state** (firmware bridge pairing hashes only, no device secrets) | vm-pool 3-layer; not provisioned yet | Not included in `yourownweigh-db-backup`'s SQLite backup. See [YourOwnWeigh](services/yourownweigh.md#persistent-state). |
 
 ### Inventory — Services With No Database Backup Sidecar
 

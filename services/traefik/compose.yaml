@@ -30,10 +30,10 @@ services:
       - "sh"
       - "-c"
       - |-
-        touch /acme/acme.json &&
+        touch /acme/acme.json /acme/acme-ec256.json &&
         chown -Rv 3100:3100 /acme &&
         chmod -v 700 /acme &&
-        chmod -v 600 /acme/acme.json
+        chmod -v 600 /acme/acme.json /acme/acme-ec256.json
     volumes:
       - ./data/acme:/acme
 

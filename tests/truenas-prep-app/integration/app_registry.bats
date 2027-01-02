@@ -42,6 +42,7 @@ teardown() {
     "vmagent|3149|false"
     "warehouse|3139|false"
     "wmbusmeters|3123|false"
+    "yourownweigh|3155|false"
   )
 
   # prep_common_setup turns errexit off; without it only the last command
