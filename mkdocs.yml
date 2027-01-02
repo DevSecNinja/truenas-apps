@@ -111,6 +111,7 @@ nav:
       - Vector: services/vector.md
       - Victoria: services/victoria.md
       - vmagent: services/vmagent.md
+      - Wallos: services/wallos.md
       - Warehouse: services/warehouse.md
       - wmbusmeters: services/wmbusmeters.md
   - Retired Services: RETIRED-SERVICES.md

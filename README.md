@@ -32,46 +32,47 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 
 ## 🐳 Apps
 
-| App                                                                                           | Purpose                                                                                                               |
-| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| [AdGuard Home](https://adguard.com/en/adguard-home/overview.html)                             | DNS filtering and ad blocking with Unbound resolver                                                                   |
-| [AirTrail](services/airtrail/README.md)                                                       | Self-hosted flight log with a read-only TREK integration; **image gate cleared by an owner-accepted exception**       |
-| [Bitwarden Lite](https://bitwarden.com/help/install-and-deploy-lite/)                         | Self-hosted password manager (SQLite-backed, single container)                                                        |
-| [changedetection.io](https://changedetection.io/)                                             | Website change monitoring with browser fetching and notifications                                                     |
-| [Cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) | Cloudflare Tunnel agent for exposing services via edge network                                                        |
-| [Dawarich](https://dawarich.app/)                                                             | Self-hosted location history and GPS tracking                                                                         |
-| [Dozzle](https://dozzle.dev/)                                                                 | Real-time container log viewer                                                                                        |
-| [Draw.io](https://www.drawio.com/)                                                            | Flowchart and diagram maker                                                                                           |
-| [Echo Server](https://github.com/mendhak/docker-http-https-echo)                              | HTTP echo server for testing Traefik routing                                                                          |
-| [ESPHome](https://esphome.io/)                                                                | ESP device management and firmware builder                                                                            |
-| [Excalidraw](https://excalidraw.com/)                                                         | Virtual whiteboard for hand-drawn diagrams                                                                            |
-| [Frigate](https://frigate.video/)                                                             | NVR with real-time AI object detection                                                                                |
-| [Gatus](https://gatus.io/)                                                                    | Uptime monitoring with alerting and a status page                                                                     |
-| [Home Assistant](https://www.home-assistant.io/)                                              | Open source home automation platform                                                                                  |
-| [Homepage](https://gethomepage.dev/)                                                          | Customizable dashboard for home lab services                                                                          |
-| [Immich](https://immich.app/)                                                                 | Self-hosted photo and video management                                                                                |
-| [jwt-gate](services/jwt-gate/README.md)                                                       | Pocket ID access-token gate (ForwardAuth) for machine clients such as MCP                                             |
-| [Karakeep](https://karakeep.app/)                                                             | Bookmark manager for links, notes, images, and full-text search                                                       |
-| [Matter Server](https://github.com/home-assistant-libs/python-matter-server)                  | Matter/Thread smart home device bridge                                                                                |
-| [Memos](https://usememos.com/)                                                                | Private note-taking and knowledge service                                                                             |
-| [MeTube](https://github.com/alexta69/metube)                                                  | YouTube downloader via yt-dlp with a web UI                                                                           |
-| [Mosquitto](https://mosquitto.org/)                                                           | MQTT broker for IoT device communication                                                                              |
-| [OpenClaw](https://github.com/openclaw/openclaw)                                              | Self-hosted personal AI assistant and gateway                                                                         |
-| [Outline](https://www.getoutline.com/)                                                        | Knowledge base and wiki with Azure AD authentication                                                                  |
-| [Plex](https://www.plex.tv/)                                                                  | Media server with hardware transcoding                                                                                |
-| [Pocket ID](services/pocket-id/README.md)                                                     | Passkey OIDC provider alongside Entra for Forward Auth and native app sign-in                                         |
-| [SQLite Web](https://github.com/coleifer/sqlite-web)                                          | SQLite database browser for Home Assistant                                                                            |
-| [Traefik](https://traefik.io/)                                                                | Reverse proxy with automatic SSL via Cloudflare DNS                                                                   |
-| [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth)                  | SSO authentication via Microsoft Entra ID or Pocket ID                                                                |
-| [TREK](services/trek/README.md)                                                               | Collaborative travel planner with native Pocket ID OIDC                                                               |
-| [TREK exporter](services/trek-export/README.md)                                               | Read-only export of every TREK trip to JSON, Markdown, GPX and ICS; **implemented, first deployment pending**         |
-| [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                          |
-| [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
-| [Vector](services/vector/README.md)                                                           | Log collector shipping svlnas Docker container logs to the local VictoriaLogs                                         |
-| [Victoria](services/victoria/README.md)                                                       | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs                                                    |
-| [vmagent](services/vmagent/README.md)                                                         | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics                     |
-| [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18; **TripIt, Untappd and certifications loaders; first deployment is pending** |
-| [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
+| App                                                                                           | Purpose                                                                                                                    |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| [AdGuard Home](https://adguard.com/en/adguard-home/overview.html)                             | DNS filtering and ad blocking with Unbound resolver                                                                        |
+| [AirTrail](services/airtrail/README.md)                                                       | Self-hosted flight log with a read-only TREK integration; **image gate cleared by an owner-accepted exception**            |
+| [Bitwarden Lite](https://bitwarden.com/help/install-and-deploy-lite/)                         | Self-hosted password manager (SQLite-backed, single container)                                                             |
+| [changedetection.io](https://changedetection.io/)                                             | Website change monitoring with browser fetching and notifications                                                          |
+| [Cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) | Cloudflare Tunnel agent for exposing services via edge network                                                             |
+| [Dawarich](https://dawarich.app/)                                                             | Self-hosted location history and GPS tracking                                                                              |
+| [Dozzle](https://dozzle.dev/)                                                                 | Real-time container log viewer                                                                                             |
+| [Draw.io](https://www.drawio.com/)                                                            | Flowchart and diagram maker                                                                                                |
+| [Echo Server](https://github.com/mendhak/docker-http-https-echo)                              | HTTP echo server for testing Traefik routing                                                                               |
+| [ESPHome](https://esphome.io/)                                                                | ESP device management and firmware builder                                                                                 |
+| [Excalidraw](https://excalidraw.com/)                                                         | Virtual whiteboard for hand-drawn diagrams                                                                                 |
+| [Frigate](https://frigate.video/)                                                             | NVR with real-time AI object detection                                                                                     |
+| [Gatus](https://gatus.io/)                                                                    | Uptime monitoring with alerting and a status page                                                                          |
+| [Home Assistant](https://www.home-assistant.io/)                                              | Open source home automation platform                                                                                       |
+| [Homepage](https://gethomepage.dev/)                                                          | Customizable dashboard for home lab services                                                                               |
+| [Immich](https://immich.app/)                                                                 | Self-hosted photo and video management                                                                                     |
+| [jwt-gate](services/jwt-gate/README.md)                                                       | Pocket ID access-token gate (ForwardAuth) for machine clients such as MCP                                                  |
+| [Karakeep](https://karakeep.app/)                                                             | Bookmark manager for links, notes, images, and full-text search                                                            |
+| [Matter Server](https://github.com/home-assistant-libs/python-matter-server)                  | Matter/Thread smart home device bridge                                                                                     |
+| [Memos](https://usememos.com/)                                                                | Private note-taking and knowledge service                                                                                  |
+| [MeTube](https://github.com/alexta69/metube)                                                  | YouTube downloader via yt-dlp with a web UI                                                                                |
+| [Mosquitto](https://mosquitto.org/)                                                           | MQTT broker for IoT device communication                                                                                   |
+| [OpenClaw](https://github.com/openclaw/openclaw)                                              | Self-hosted personal AI assistant and gateway                                                                              |
+| [Outline](https://www.getoutline.com/)                                                        | Knowledge base and wiki with Azure AD authentication                                                                       |
+| [Plex](https://www.plex.tv/)                                                                  | Media server with hardware transcoding                                                                                     |
+| [Pocket ID](services/pocket-id/README.md)                                                     | Passkey OIDC provider alongside Entra for Forward Auth and native app sign-in                                              |
+| [SQLite Web](https://github.com/coleifer/sqlite-web)                                          | SQLite database browser for Home Assistant                                                                                 |
+| [Traefik](https://traefik.io/)                                                                | Reverse proxy with automatic SSL via Cloudflare DNS                                                                        |
+| [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth)                  | SSO authentication via Microsoft Entra ID or Pocket ID                                                                     |
+| [TREK](services/trek/README.md)                                                               | Collaborative travel planner with native Pocket ID OIDC                                                                    |
+| [TREK exporter](services/trek-export/README.md)                                               | Read-only export of every TREK trip to JSON, Markdown, GPX and ICS; **implemented, first deployment pending**              |
+| [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                               |
+| [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                           |
+| [Vector](services/vector/README.md)                                                           | Log collector shipping svlnas Docker container logs to the local VictoriaLogs                                              |
+| [Victoria](services/victoria/README.md)                                                       | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs                                                         |
+| [vmagent](services/vmagent/README.md)                                                         | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics                          |
+| [Wallos](services/wallos/README.md)                                                           | Subscription and expense tracker with native Pocket ID OIDC; **image exceptions owner-approved; first deployment pending** |
+| [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18; **TripIt, Untappd and certifications loaders; first deployment is pending**      |
+| [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                         |
 
 ---
 
@@ -180,6 +181,7 @@ vm-pool/apps/services/unifi
 vm-pool/apps/services/vector        # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/victoria      # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/vmagent       # not provisioned yet (truenas-prep-app.sh after merge)
+vm-pool/apps/services/wallos        # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
 # ... one dataset per app

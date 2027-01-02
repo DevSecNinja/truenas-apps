@@ -624,6 +624,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | vector | `vector-init` | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/vector`, `./data/vector-journal` and `./data/vector-syslog` and chowns them → UID/GID `3146:3146`; never `./config` |
 | victoria | `victoria-init` | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/metrics` and `./data/logs` and chowns them → UID/GID `3142:3142`; never `./config` |
 | vmagent | `vmagent-init` | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/vmagent` (remote-write queue) and chowns it → UID/GID `3149:3149`; never `./config` |
+| wallos | `wallos-init` | `docker.io/library/busybox:1.38.0`; `network_mode: none`. Rejects empty, `CHANGE_ME` or `GENERATE` values of the four required secrets, then creates `./data/db` and `./data/logos/avatars` and chowns only `./data/db` and `./data/logos` → UID/GID `3145:3145`, mode `u=rwX,g=rwX,o=`; never `./config` |
 | warehouse | `warehouse-init` | `docker.io/library/busybox:1.38.0`; validates the five required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config` |
 | wmbusmeters | `wmbusmeters-init` | `./data/logs`, `./data/state` |
 

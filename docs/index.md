@@ -69,6 +69,7 @@ The setup follows
 | [Vector](services/vector.md) | Log collector shipping svlnas Docker container logs to the local VictoriaLogs |
 | [Victoria](services/victoria.md) | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs |
 | [vmagent](services/vmagent.md) | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics |
+| [Wallos](services/wallos.md) | Subscription and expense tracker with native Pocket ID OIDC; **image exceptions owner-approved; first deployment pending** |
 | [Warehouse](services/warehouse.md) | Personal data warehouse on PostgreSQL 18; **TripIt, Untappd and certifications loaders; first deployment is pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters) | Wireless M-Bus smart meter reader (water/gas/heat) |
 
@@ -177,6 +178,7 @@ vm-pool/apps/services/unifi
 vm-pool/apps/services/vector        # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/victoria      # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/vmagent       # not provisioned yet (truenas-prep-app.sh after merge)
+vm-pool/apps/services/wallos        # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
 # ... one dataset per app

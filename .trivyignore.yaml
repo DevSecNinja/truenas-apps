@@ -981,3 +981,138 @@ vulnerabilities:
       rating: low
     risk: low
     expired_at: 2027-03-21
+
+  # Wallos (services/wallos): docker.io/bellamy/wallos:6.2.0@sha256:2bafb54e0068af7a7841a4d88769c485ae6d155c4b7fcfcf3f1086dfb6621842
+  # (linux/amd64 sha256:4932a01d9ddcdfd1008304d497abfeabdd3379eb6a4f43da82e39c90adcd5201,
+  # Alpine 3.25.0). The owner approved these five HIGH findings on 2027-01-01
+  # (chat decision "D353 A", choosing Wallos 6.2.0 with its exceptions,
+  # because 6.2.1 and later ignore no_proxy for OIDC endpoints). Each entry is
+  # scoped to this image's Trivy target (paths) and the exact package versions
+  # (purls), so the same package in another image, a rebuilt image or a new
+  # finding is reported again. They expire at the first Wallos release that
+  # honours no_proxy for OIDC and is adopted, or on 2027-03-31, whichever is
+  # first. Approval record in services/wallos/README.md.
+  - id: CVE-2026-124747
+    paths:
+      - "docker.io/bellamy/wallos:6.2.0@sha256:2bafb54e0068af7a7841a4d88769c485ae6d155c4b7fcfcf3f1086dfb6621842 (alpine 3.25.0)"
+    purls:
+      - "pkg:apk/alpine/busybox@1.38.0-r9?arch=x86_64&distro=3.25.0"
+      - "pkg:apk/alpine/busybox-binsh@1.38.0-r9?arch=x86_64&distro=3.25.0"
+      - "pkg:apk/alpine/ssl_client@1.38.0-r9?arch=x86_64&distro=3.25.0"
+    statement: >-
+      BusyBox wget heap overflow when resuming an FTP download. Nothing in the
+      Wallos container runs wget: PHP fetches with libcurl, and start.sh and the
+      healthcheck use curl. Owner-approved 2027-01-01 (DevSecNinja, "D353 A");
+      approval record in services/wallos/README.md.
+    impact: >-
+      A malicious FTP server or on-path attacker can overflow the heap of a
+      resuming wget process, which can crash it or run code as that process.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: no wget call in Wallos 6.2.0, start.sh or the
+        healthcheck, and FTP cannot pass the Squid allowlist (ports 80 and 443
+        to three hosts).
+      exploitation: Not in CISA KEV (catalog 2026.12.31); EPSS 0.0036 (2026-12-31).
+      rating: low
+    risk: low
+    expired_at: 2027-03-31
+  - id: CVE-2026-150246
+    paths:
+      - "docker.io/bellamy/wallos:6.2.0@sha256:2bafb54e0068af7a7841a4d88769c485ae6d155c4b7fcfcf3f1086dfb6621842 (alpine 3.25.0)"
+    purls:
+      - "pkg:apk/alpine/shadow@4.20.4-r1?arch=x86_64&distro=3.25.0"
+    statement: >-
+      shadow-utils account tools treat an argument starting with --prefix= as
+      the database prefix. Only the image's own startup.sh runs usermod and
+      groupmod; this stack replaces it with start.sh, which runs no account
+      tool. Owner-approved 2027-01-01 (DevSecNinja, "D353 A"); approval record
+      in services/wallos/README.md.
+    impact: >-
+      A local attacker who controls an argument that a privileged process
+      passes to usermod can redirect the account databases and gain root.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: the container runs as 3145 with no-new-privileges and
+        cap_drop ALL, start.sh never calls usermod, useradd or groupmod, and
+        there is no AccountsService.
+      exploitation: Not in CISA KEV (catalog 2026.12.31); EPSS 0.0047 (2026-12-31).
+      rating: low
+    risk: low
+    expired_at: 2027-03-31
+  - id: CVE-2026-119586
+    paths:
+      - "docker.io/bellamy/wallos:6.2.0@sha256:2bafb54e0068af7a7841a4d88769c485ae6d155c4b7fcfcf3f1086dfb6621842 (alpine 3.25.0)"
+    purls:
+      - "pkg:apk/alpine/sqlite@3.54.1-r0?arch=x86_64&distro=3.25.0"
+      - "pkg:apk/alpine/sqlite-dev@3.54.1-r0?arch=x86_64&distro=3.25.0"
+      - "pkg:apk/alpine/sqlite-libs@3.54.1-r0?arch=x86_64&distro=3.25.0"
+    statement: >-
+      The sqlite3 CLI's .recover output can carry dot-commands planted in a
+      crafted schema. Wallos uses SQLite through PHP and never runs the CLI; the
+      restore uses the backup image's sqlite3 without .recover. Owner-approved
+      2027-01-01 (DevSecNinja, "D353 A"); approval record in
+      services/wallos/README.md.
+    impact: >-
+      Commands planted in a crafted database run as the operator who pipes the
+      .recover output into sqlite3.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: needs an operator to run .recover on a crafted database
+        and pipe the output into sqlite3 by hand; no service does.
+      exploitation: Not in CISA KEV (catalog 2026.12.31); EPSS 0.0158 (2026-12-31).
+      rating: low
+    risk: low
+    expired_at: 2027-03-31
+  - id: CVE-2026-154739
+    paths:
+      - "docker.io/bellamy/wallos:6.2.0@sha256:2bafb54e0068af7a7841a4d88769c485ae6d155c4b7fcfcf3f1086dfb6621842 (alpine 3.25.0)"
+    purls:
+      - "pkg:apk/alpine/sqlite@3.54.1-r0?arch=x86_64&distro=3.25.0"
+      - "pkg:apk/alpine/sqlite-dev@3.54.1-r0?arch=x86_64&distro=3.25.0"
+      - "pkg:apk/alpine/sqlite-libs@3.54.1-r0?arch=x86_64&distro=3.25.0"
+    statement: >-
+      SQLite FTS5 NEAR query heap overflow on tables with pgsz=65536. PHP loads
+      libsqlite3, but Wallos 6.2.0 creates no FTS5 tables and its SQL has no
+      MATCH or NEAR. Owner-approved 2027-01-01 (DevSecNinja, "D353 A");
+      approval record in services/wallos/README.md.
+    impact: >-
+      Whoever can run SQL against an FTS5 table can corrupt the heap and may
+      run code in the PHP-FPM worker.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: Wallos SQL is fixed application code without FTS5, and
+        only the owner reaches the app through Forward Auth and Pocket ID.
+      exploitation: Not in CISA KEV (catalog 2026.12.31); EPSS 0.0037 (2026-12-31).
+      rating: low
+    risk: low
+    expired_at: 2027-03-31
+  - id: CVE-2026-154740
+    paths:
+      - "docker.io/bellamy/wallos:6.2.0@sha256:2bafb54e0068af7a7841a4d88769c485ae6d155c4b7fcfcf3f1086dfb6621842 (alpine 3.25.0)"
+    purls:
+      - "pkg:apk/alpine/sqlite@3.54.1-r0?arch=x86_64&distro=3.25.0"
+      - "pkg:apk/alpine/sqlite-dev@3.54.1-r0?arch=x86_64&distro=3.25.0"
+      - "pkg:apk/alpine/sqlite-libs@3.54.1-r0?arch=x86_64&distro=3.25.0"
+    statement: >-
+      SQLite FTS5 prefix MATCH heap overflow on a crafted index. Wallos 6.2.0
+      creates no FTS5 tables and runs no MATCH, even on a restored database.
+      Owner-approved 2027-01-01 (DevSecNinja, "D353 A"); approval record in
+      services/wallos/README.md.
+    impact: >-
+      A crafted database or SQL that builds a malformed FTS5 index, followed by
+      a prefix MATCH, can overflow the heap and may run code in the PHP-FPM
+      worker.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: no Wallos query uses MATCH, and a crafted database could
+        arrive only through the admin restore page behind Forward Auth and
+        Pocket ID.
+      exploitation: Not in CISA KEV (catalog 2026.12.31); EPSS 0.0055 (2026-12-31).
+      rating: low
+    risk: low
+    expired_at: 2027-03-31

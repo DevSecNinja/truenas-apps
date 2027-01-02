@@ -40,6 +40,7 @@ teardown() {
     "vector|3146|false"
     "victoria|3142|false"
     "vmagent|3149|false"
+    "wallos|3145|false"
     "warehouse|3139|false"
     "wmbusmeters|3123|false"
   )
