@@ -910,6 +910,67 @@ vulnerabilities:
       rating: low
     risk: low
     expired_at: 2027-03-21
+  # apprise and apprise-config (services/apprise): docker.io/caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a410020ee8fc17eea122290137072d3b5825af0703f
+  # (linux/amd64 sha256:079d602826b34b5654fa4f386c08f4a9da775618c01d0dde5d69239df442efa5).
+  # Upstream python:3.14-slim, Debian 13.8 base; DHI has no Apprise image. The
+  # owner approved both exceptions on 2026-12-31 (decision D295, "D295 apprise
+  # image exceptio approved"). Trivy (2026-12-30) reports these two fixable
+  # HIGH CVEs and no CRITICAL; the third fixable HIGH (setuptools) is a false
+  # positive from pip's vendored SBOM. The glibc purls match the vector-journal
+  # entry above; this entry carries Apprise's own reasoning and expiry.
+  # `paths` pins both entries to the OS result of this exact digest (Trivy
+  # matches it against the scan target), so they never widen another image's
+  # suppression and a new digest is reported again.
+  # Approval record in services/apprise/README.md.
+  - id: CVE-2026-136270
+    paths:
+      - "docker.io/caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a410020ee8fc17eea122290137072d3b5825af0703f (debian 13.8)"
+    purls:
+      - "pkg:deb/debian/libc-bin@2.41-12%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+      - "pkg:deb/debian/libc6@2.41-12%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+    statement: >-
+      Apprise runs supervisord, nginx and gunicorn as UID 3152 with
+      no-new-privileges and cap_drop ALL; no setuid program runs, and setuid
+      bits are inert under no-new-privileges. Fixed in 2.41-12+deb13u6; the
+      next upstream release rebuild picks it up.
+    impact: >-
+      glibc passes OUTPUT_CHARSET to setuid (AT_SECURE) programs, so a local
+      user who controls the environment can escalate privileges through one.
+    likelihood:
+      exposure: isolated
+      reachability: >-
+        Not reachable: no setuid program runs in the container and
+        no-new-privileges makes setuid bits inert. No published port or client
+        router; only Traefik reaches it, through the monitoring entrypoint and
+        the senders' internal-api routers.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.0025 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-03-30
+  - id: CVE-2026-150246
+    paths:
+      - "docker.io/caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a410020ee8fc17eea122290137072d3b5825af0703f (debian 13.8)"
+    purls:
+      - "pkg:deb/debian/login.defs@4.17.4-2%2Bdeb13u1?arch=all&distro=debian-13.8&epoch=1"
+      - "pkg:deb/debian/passwd@4.17.4-2%2Bdeb13u1?arch=amd64&distro=debian-13.8&epoch=1"
+    statement: >-
+      The Apprise entrypoint calls useradd and usermod only when started as
+      root; the containers start as UID 3152, the root filesystem is read-only,
+      and no privileged process passes attacker data to usermod. Fixed in
+      1:4.17.5-0+deb13u1; the next upstream release rebuild picks it up.
+    impact: >-
+      A privileged process that passes an attacker-controlled string to usermod
+      can be tricked, with a symlink race, into overwriting the password file:
+      root.
+    likelihood:
+      exposure: isolated
+      reachability: >-
+        Not reachable: no account management runs in the container, it runs as
+        UID 3152 with cap_drop ALL and a read-only root filesystem.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.0047 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-03-30
   # traefik (services/traefik): dhi.io/traefik:3.7.21-debian13@sha256:f2fdddb02a93f43575549faa9550cafec470be15deb61907479ff0f16f51ca5d
   # (linux/amd64 sha256:ffeb189e9c1847120fa3d35ff2880ade725963eb85072cc5b7cdfda4c6794f16,
   # linux/arm64 sha256:747e2a2f2d8c3f7a3d9f23012007e8b554b1e14bb88fc895a285b0e146cc9aa3).

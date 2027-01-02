@@ -10,6 +10,11 @@
       "account_id": 3140,
       "admin_group_member": false
     },
+    "apprise": {
+      "account_name": "svc-app-apprise",
+      "account_id": 3152,
+      "admin_group_member": false
+    },
     "bitwarden": {
       "account_name": "svc-app-bitwarden",
       "account_id": 3126,
