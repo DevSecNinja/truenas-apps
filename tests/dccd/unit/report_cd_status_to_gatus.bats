@@ -128,14 +128,16 @@ teardown() {
 # --- gatus_failure_message / _handle_gatus_exit tests ---
 
 @test "gatus_failure_message: names failed apps once, drops unsafe names, caps at five and adds the commit" {
+    set -e # common_setup disables errexit; fail on any assertion
     create_mock "git" 0 "abc1234"
     _DEPLOY_FAILED_APPS=(grafana immich grafana 'bad name&x=1' _bootstrap a b c d)
     run gatus_failure_message "9 deployment(s) failed"
     assert_success
-    assert_output "9 deployment(s) failed: grafana, immich, _bootstrap, a, b and 3 more at abc1234 - check logs for details"
+    assert_output "9 deployment(s) failed: grafana, immich, _bootstrap, a, b and 2 more at abc1234 - check logs for details"
 }
 
 @test "gatus_failure_message: omits apps and commit when neither is known" {
+    set -e # common_setup disables errexit; fail on any assertion
     create_mock "git" 128 "fatal: not a git repository"
     _DEPLOY_FAILED_APPS=()
     run gatus_failure_message "CD pipeline exited with code 1"
@@ -144,6 +146,8 @@ teardown() {
 }
 
 @test "_handle_gatus_exit: reports the failed apps and the deployed commit to Gatus" {
+    set -e # common_setup disables errexit; fail on any assertion
+    create_mock "date" 0 "1000"
     GATUS_URL="https://gatus.example.com"
     GATUS_CD_TOKEN="test-token"
     create_mock "git" 0 "abc1234"
