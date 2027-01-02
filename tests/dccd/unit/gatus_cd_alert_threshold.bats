@@ -39,3 +39,22 @@ setup() {
             fail "a single failed CD run would not alert: ${line}"
     done
 }
+
+@test "docker-compose-cd heartbeat is 2 to 3 hours and matches the alert description" {
+    run yq -r '.["external-endpoints"][] | select(.name == "docker-compose-cd") | .heartbeat.interval' "${GATUS_CONFIG}"
+    assert_success
+    [[ "${output}" =~ ^([0-9]+)h$ ]] || fail "expected a whole-hour heartbeat, got: ${output}"
+    local hours="${BASH_REMATCH[1]}"
+    # The hourly run reports every hour, but it exits without a report while
+    # the 00:30 nightly run holds the deployment lock. Longer than 3h delays
+    # the alert for a stopped DCCD without need.
+    ((hours >= 2 && hours <= 3)) || fail "heartbeat ${hours}h is outside 2h to 3h"
+
+    run yq -r '.["external-endpoints"][] | select(.name == "docker-compose-cd") | .alerts[].description' "${GATUS_CONFIG}"
+    assert_success
+    local description
+    for description in "${lines[@]}"; do
+        [[ "${description}" == *"in ${hours} hours"* ]] ||
+            fail "alert description does not match the ${hours}h heartbeat: ${description}"
+    done
+}
