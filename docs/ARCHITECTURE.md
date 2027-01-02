@@ -75,7 +75,7 @@ Source references: Compose v2.39.4 [`getRestartPolicy`](https://github.com/docke
 - `cap_drop: ALL` on every container — this is a hard security requirement. If a container needs a specific capability, declare `cap_add` with only the minimum required capability and add a comment on the container in the compose file explaining why the exception is necessary
 - Memory limits with env-var overrides for per-environment tuning
 - `pids_limit` on every container to prevent fork-bomb DoS
-- Health checks are mandatory — `dccd.sh` uses `docker compose up --wait`
+- Health checks are mandatory — `dccd.sh` uses `docker compose up --wait`; CI checks the healthcheck's program exists in a changed image ([Healthcheck Programs in Changed Images](#healthcheck-programs-in-changed-images))
 - Volumes mounted `:ro` wherever the container only reads
 - **`./config` volumes must always be mounted `:ro`** — config files are git-tracked and must never be modified by a container at runtime. If a service needs to write config at runtime, copy the file from `./config` to `./data` in an init container and mount the `./data` copy read-write (see the gatus pattern). Any exception requires explicit approval and a comment in the compose file explaining why
 
@@ -517,6 +517,17 @@ healthcheck:
 The port is the listening port in **uppercase hex** (e.g. `12345` decimal → `3039`). Confirm `/bin/sh` is actually present (`docker run --rm --entrypoint sh <image> -c true`) before adopting this pattern.
 
 For binary-only images where no in-container probe is possible, set `healthcheck: { disable: true }` with a comment explaining why. `scripts/dccd.sh` (via `compose_up_wait_tolerant`) treats "no healthcheck" as successful once the container reaches `running`, so the deploy still completes. Pair this with external monitoring (Gatus + Traefik logs + the application's self-metrics) for actual liveness signal. The canonical example is `services/vmagent/compose.yaml`.
+
+### Healthcheck Programs in Changed Images
+
+The `healthcheck-binaries` job in `.github/workflows/lint.yml` runs `scripts/gha-healthcheck-binaries.sh` on pull requests only. It first checks whether the PR adds an `image:` line in `services/*/compose.yaml` (`git diff` against the base, `HEAD^1` of the merge commit); if not, it skips installing crane and yq and skips the check. For each service whose image differs from the base branch, it lists the new image's files with `crane export <image> - | tar -t` and fails when a program the healthcheck runs is missing, e.g. `::error::drawio: healthcheck uses wget, which is not in docker.io/jgraph/drawio:33.0.3`. No container is started and nothing from the image is executed. crane and yq are pinned in `.mise.toml`.
+
+The check exists because of #1973: Renovate bumped `jgraph/drawio` to 33.0.3 (#1958), upstream replaced Tomcat with workerd on `debian:trixie-slim`, and the image ships `curl` but no `wget`. The `wget` healthcheck exited 127 and the container went unhealthy after deploy (fixed in #1974).
+
+- `CMD`: checks the first word, either an absolute path or a bare name looked up in the image's `PATH` (from `crane config`) and in `bin`, `sbin`, `usr/bin`, `usr/sbin`, `usr/local/bin` and `usr/local/sbin`; an absolute `/bin` or `/sbin` path also matches its merged-`/usr` location. A Compose `environment: PATH` override is not read.
+- `CMD-SHELL` and the string form: checks `/bin/sh` plus the first word of each command split on `;`, `&&`, `||` and `|` outside quoted strings. Shell builtins (`exit`, `test`, `true`, `echo`, `printf`, `command`, ...) and `VAR=value` prefixes are skipped; an `exec` prefix is looked through.
+
+Limits, reported as warnings rather than failures: a command word containing `$` (such as a Compose `${VAR}` in a `CMD` test), quotes or backticks, or a shell command with a backslash escape, can't be checked statically, and an image crane can't read is reported as not checked (`dhi.io` images need a login, which the job does not do). Only image changes trigger the check, so a PR that changes only a healthcheck is not checked. It checks file presence, not that the probe succeeds; the runtime smoke test in `.github/skills/code-testing/SKILL.md` still covers that. To reproduce locally, run `bash scripts/gha-healthcheck-binaries.sh origin/main` with crane and yq on `PATH` (e.g. via `mise exec --`).
 
 ## Volume Permissions: Init Container Pattern
 
