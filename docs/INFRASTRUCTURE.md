@@ -384,7 +384,7 @@ Temperatures, ECC errors and the pool online state are node_exporter metrics, so
     - Paths with three or more segments shrink to their first and last segment (`Study/.../report.zip`), which keeps personal folder names out. A middle folder name may contain spaces, but not at either end and not a colon.
     - Whitespace and other characters outside `[A-Za-z0-9._:/@+-]` become `_`, runs of `_` are squeezed and trimmed at both ends, and each value is capped at about 200 characters.
     - `psql`, `pg_dump`, `pg_dumpall`, `pg_restore`, `docker` and `podman` get a trailing `_` (`pg_dump_.sql`). Vector's `journal_filter` drops any line where one of these words ends at a word boundary, and without the `_` a file or command name in an error would drop the whole `event=task_error` line.
-    - If jq itself fails while redacting a smartctl `msg`, the script falls back to plain character filtering, capped at 120 characters.
+    - If jq itself fails while redacting a smartctl `msg`, the script logs `msg=-` rather than the unredacted text.
 - Job logs are only read as `tail -c 1048577 -- /var/log/jobs/<job id>.log` (the last 1 MiB plus one byte). When a log is longer than that, the first line of the read may start mid-line, inside a secret, so it is dropped. `read_job_log` builds the path from the numeric job id and refuses anything else. The job id, error and `logs_excerpt` come from the `job` object that the task queries already return, so they need no extra middleware method.
 - smartctl only runs as `smartctl -n standby -j -a`. It starts no test and does not wake a sleeping disk.
 - No secret goes on argv or into the environment, so [sudo audit logging](#sudo-audit-logging-and-secret-hygiene) records nothing sensitive.

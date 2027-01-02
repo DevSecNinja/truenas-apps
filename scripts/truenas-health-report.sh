@@ -330,14 +330,10 @@ fail_step() {
 }
 
 # One line of free text (stderr or non-JSON output) as a redacted msg token.
-# Falls back to plain character filtering when jq itself fails.
+# Prints "-" when jq itself fails, so unredacted text is never logged.
 text_token() {
     local t
     t="$(jq_lib msg -R -s -r --argjson now 0 <<<"${1:0:2000}" 2>/dev/null)" || t=""
-    if [ -z "${t}" ]; then
-        t="${1:0:120}"
-        t="${t//[^A-Za-z0-9._:\/@+-]/_}"
-    fi
     printf '%s' "${t:--}"
 }
 

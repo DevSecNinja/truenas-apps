@@ -483,7 +483,14 @@ exit 1'
     assert_line "event=error step=smartctl:sdb rc=1 jq_rc=0 bytes=0 msg=sudo:_a_password_is_required_for_/dev/sdb"
     assert_line "event=error step=smartctl:nvme0n1 rc=1 jq_rc=0 bytes=0 msg=sudo:_a_password_is_required_for_/dev/nvme0n1"
     assert_line --regexp "^event=summary .* failed_calls=3 disks=4 smart_read=0 "
-    [[ "${stderr}" == *"ERROR smartctl:sdc failed (rc=1 jq_rc=0 bytes=0 msg=sudo:_a_password_is_required_for_/dev/sdc)."* ]]
+    run printf '%s' "${stderr}"
+    assert_output --partial "ERROR smartctl:sdc failed (rc=1 jq_rc=0 bytes=0 msg=sudo:_a_password_is_required_for_/dev/sdc)."
+}
+
+@test "truenas-health-report: text_token logs - instead of unredacted text when jq fails" {
+    run bash -c 'source "$1"; jq() { return 1; }; text_token "password=PW-SECRET https://user:URL-SECRET@host.example.invalid/x"' _ "${SCRIPT}"
+    assert_success
+    assert_equal "${output}" "-"
 }
 
 @test "truenas-health-report: --no-smart skips smartctl" {
