@@ -2557,6 +2557,29 @@ report_cd_status_to_gatus() {
     fi
 }
 
+# Print the Gatus failure text: summary $1, up to five failed app names and
+# the short commit checked out in BASE_DIR. Both are public repository data;
+# names outside [a-z0-9_-] are dropped so the text stays short and URL-safe.
+gatus_failure_message() {
+    local message="$1" app commit="" shown="" i
+    local -a apps=()
+    local -A seen=()
+    for app in "${_DEPLOY_FAILED_APPS[@]}"; do
+        [[ "${app}" =~ ^[a-z0-9_-]+$ ]] || continue
+        [ -z "${seen[${app}]:-}" ] || continue
+        seen[${app}]=1
+        apps+=("${app}")
+    done
+    for ((i = 0; i < ${#apps[@]} && i < 5; i++)); do
+        shown="${shown:+${shown}, }${apps[i]}"
+    done
+    [ -z "${shown}" ] || message="${message}: ${shown}"
+    [ "${#apps[@]}" -le 5 ] || message="${message} and $((${#apps[@]} - 5)) more"
+    commit=$(git -c "safe.directory=${BASE_DIR}" -C "${BASE_DIR}" rev-parse --short=7 HEAD 2>/dev/null) || commit=""
+    [[ "${commit}" =~ ^[0-9a-f]{7,40}$ ]] && message="${message} at ${commit}"
+    printf '%s - check logs for details' "${message}"
+}
+
 # EXIT trap handler: report final CD status to Gatus including duration,
 # flush quiet-mode buffer on error, and clean up temp files.
 _handle_gatus_exit() {
@@ -2575,9 +2598,9 @@ _handle_gatus_exit() {
         if [ "${exit_code}" -eq 0 ] && [ "${_DEPLOY_ERRORS}" -eq 0 ]; then
             report_cd_status_to_gatus "true" "" "${duration}s"
         elif [ "${_DEPLOY_ERRORS}" -gt 0 ]; then
-            report_cd_status_to_gatus "false" "${_DEPLOY_ERRORS} deployment(s) failed - check logs for details" "${duration}s"
+            report_cd_status_to_gatus "false" "$(gatus_failure_message "${_DEPLOY_ERRORS} deployment(s) failed")" "${duration}s"
         else
-            report_cd_status_to_gatus "false" "CD pipeline exited with code ${exit_code}" "${duration}s"
+            report_cd_status_to_gatus "false" "$(gatus_failure_message "CD pipeline exited with code ${exit_code}")" "${duration}s"
         fi
     fi
 
