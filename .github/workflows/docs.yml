@@ -27,11 +27,11 @@ permissions:
 jobs:
   build:
     name: Build docs
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+        uses: DevSecNinja/.github/actions/harden-runner@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,13 +47,13 @@ jobs:
 
       - name: Upload Pages artifact
         if: github.event_name == 'push'
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site/
 
   deploy:
     name: Deploy to GitHub Pages
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: build
     if: github.event_name == 'push'
     permissions:
@@ -65,30 +65,8 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+        uses: DevSecNinja/.github/actions/harden-runner@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-
-  # --- Page on main-branch docs-build/deploy failure (Phase 3 of #15) ---
-  notify-irm:
-    name: Notify Grafana IRM
-    needs:
-      - build
-      - deploy
-    if: ${{ always() && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - name: Harden runner
-        # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
-
-      - name: Notify Grafana IRM
-        uses: DevSecNinja/.github/.github/actions/notify-irm@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
-        with:
-          webhook-url: ${{ secrets.GRAFANA_IRM_WEBHOOK_URL }}
-          # `needs.*.result` is system-controlled, safe to interpolate.
-          job-failed: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}

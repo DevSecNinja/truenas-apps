@@ -24,13 +24,13 @@ permissions:
 jobs:
   # --- Centralized reusable lint workflow from DevSecNinja/.github ---
   lint:
-    uses: DevSecNinja/.github/.github/workflows/lint.yml@7f47ce5a0a00e8c36357e547fd66e5dac102f072 # v5.3.0
+    uses: DevSecNinja/.github/.github/workflows/lint.yml@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
     permissions:
       contents: read
       security-events: write
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.10.13"
+      mise-version: "2026.12.12"
       # A failing linter fails the run, not only gitleaks.
       lint-fail-on-error: true
       # The Secret scan caller uploads the gitleaks history (DevSecNinja/.github#677).
@@ -69,11 +69,11 @@ jobs:
 
   docker-compose-config:
     name: docker compose config
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+        uses: DevSecNinja/.github/actions/harden-runner@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,13 +83,49 @@ jobs:
       - name: Validate compose files
         run: bash scripts/gha-validate-compose.sh
 
-  dotenv-linter:
-    name: dotenv-linter
-    runs-on: ubuntu-24.04
+  healthcheck-binaries:
+    name: healthcheck binaries in changed images
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+        uses: DevSecNinja/.github/actions/harden-runner@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # HEAD is the PR's merge commit; HEAD^1 is the base branch.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Find changed image lines
+        id: images
+        run: |
+          if grep -qE '^\+[[:space:]]*image:' < <(git diff -U0 HEAD^1 HEAD -- 'services/*/compose.yaml'); then
+            echo "changed=true" >>"${GITHUB_OUTPUT}"
+          fi
+
+      - name: Install crane and yq
+        if: steps.images.outputs.changed == 'true'
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # Only the two tools, pinned in .mise.toml, not the whole toolset.
+          install_args: aqua:google/go-containerregistry yq
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.12.12
+
+      - name: Check healthcheck binaries exist in the new images
+        if: steps.images.outputs.changed == 'true'
+        run: bash scripts/gha-healthcheck-binaries.sh HEAD^1
+
+  dotenv-linter:
+    name: dotenv-linter
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Harden runner
+        # renovate: datasource=github-tags depName=DevSecNinja/.github
+        uses: DevSecNinja/.github/actions/harden-runner@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,11 +133,11 @@ jobs:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.10.13
+          version: 2026.12.12
 
       - name: Run dotenv-linter
         run: bash scripts/gha-dotenv-lint.sh
@@ -109,11 +145,11 @@ jobs:
   validate-manifests:
     # Keep this context stable: the main branch ruleset requires it by name.
     name: validate servers.yaml
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+        uses: DevSecNinja/.github/actions/harden-runner@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,17 +157,26 @@ jobs:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.10.13
+          version: 2026.12.12
 
       - name: Validate servers.yaml schema
         run: mise exec -- check-jsonschema --schemafile servers.schema.json servers.yaml
 
       - name: Validate truenas-apps.json schema
         run: mise exec -- check-jsonschema --schemafile truenas-apps.schema.json truenas-apps.json
+
+      - name: Validate image-exposure.yaml schema
+        run: mise exec -- check-jsonschema --schemafile image-exposure.schema.json image-exposure.yaml
+
+      - name: Validate .trivyignore.yaml risk statements
+        run: mise exec -- check-jsonschema --schemafile trivyignore.schema.json .trivyignore.yaml
+
+      - name: Validate README exception risk statements
+        run: bash scripts/check-exception-statements.sh
 
       - name: Validate server app directories exist
         run: bash scripts/gha-validate-app-directories.sh servers
@@ -141,11 +186,11 @@ jobs:
 
   sops-encryption-structure:
     name: SOPS encryption structure
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+        uses: DevSecNinja/.github/actions/harden-runner@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

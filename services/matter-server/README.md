@@ -12,8 +12,8 @@ Matter is the emerging open standard for smart home device interoperability. The
 
 ## Access
 
-| Endpoint                 | Protocol  | Description                                        |
-| ------------------------ | --------- | -------------------------------------------------- |
+| Endpoint | Protocol | Description |
+| - | - | - |
 | `ws://localhost:5580/ws` | WebSocket | Home Assistant connects via the Matter integration |
 
 Matter Server has no web UI. Home Assistant connects to it via WebSocket on port 5580. Configure the URL in HA's Matter integration settings.
@@ -37,10 +37,10 @@ Matter Server has no web UI. Home Assistant connects to it via WebSocket on port
 
 ### Services
 
-| Container            | Role                                              |
-| -------------------- | ------------------------------------------------- |
-| `matter-server-init` | One-shot init: chowns `./data` to `3124:3124`     |
-| `matter-server`      | Matter/Thread bridge — WebSocket API on port 5580 |
+| Container | Role |
+| - | - |
+| `matter-server-init` | One-shot init: chowns `./data` to `3124:3124` |
+| `matter-server` | Matter/Thread bridge — WebSocket API on port 5580 |
 
 ## Secrets
 
@@ -67,6 +67,15 @@ chip.exceptions.ChipStackError: ... OS Error 0x02000062: Address already in use
 ```
 
 The fix lives in the host-level boot script `scripts/host-init.sh`, which sets `disallow-other-stacks=no` in `/etc/avahi/avahi-daemon.conf` so Avahi and CHIP can share port 5353 (`SO_REUSEPORT`). It also raises `net.ipv4.igmp_max_memberships` for mDNS multicast joins and moves the Incus dnsmasq listener off 5353. See [Host Boot-Time Setup](../INFRASTRUCTURE.md#host-boot-time-setup) for the full explanation and TrueNAS Init/Shutdown configuration.
+
+TrueNAS writes the Avahi config and starts `avahi-daemon` after Post Init scripts run, and can regenerate the config later. `host-init.sh` therefore arms the transient `host-init-avahi.path` watcher, which re-applies the fix whenever the config is written or regenerated, plus the `host-init-avahi-reconcile.timer`, which re-checks it every 5 minutes. The `matter-server-init` container cannot detect an exclusive holder of port 5353 (it has no host network and no extra privileges), so matter-server exits instead. To recover on the host, with `/mnt/vm-pool/apps/scripts/aliases.sh` sourced for `dccd-app`:
+
+```sh
+env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sudo bash /mnt/vm-pool/apps/scripts/host-init.sh
+dccd-app matter-server
+```
+
+See [Boot timing and config regeneration](../INFRASTRUCTURE.md#boot-timing-and-config-regeneration) and [Recovery from a port 5353 conflict](../INFRASTRUCTURE.md#recovery-from-a-port-5353-conflict) for the watcher design and the diagnosis commands.
 
 ## Upgrade Notes
 

@@ -43,7 +43,7 @@ If lefthook is not installed in git hooks, run `mise exec -- lefthook install` f
 
 To auto-fix formatting, replace `--diff` / `check` / `-lint` with the write variant:
 
-- `mise exec -- dprint fmt FILE` (Markdown)
+- `mise exec -- dprint fmt FILE` (Markdown — also auto-stages)
 - `mise exec -- yamlfmt FILE` (YAML — also auto-stages)
 - `mise exec -- shfmt --write FILE` (shell)
 
@@ -64,6 +64,9 @@ To auto-fix formatting, replace `--diff` / `check` / `-lint` with the write vari
 dprint.json             # dprint config (Markdown plugin only)
 trivy.yaml              # Trivy config (skips age.key)
 .trivyignore.yaml       # Reviewed, expiring Trivy image-scan ignores (path-scoped)
+trivyignore.schema.json # Schema for .trivyignore.yaml (requires impact, likelihood, risk)
+image-exposure.yaml     # Host reach and tier overrides for image exposure tiers
+image-exposure.schema.json # Schema for image-exposure.yaml
 renovate.json           # Renovate config (digest-pinning, grouped Postgres updates)
 cog.toml                # cocogitto config (bump hooks, tag prefix)
 cliff.toml              # git-cliff config (changelog template and commit groups)
@@ -83,6 +86,9 @@ scripts/
   dccd.sh               # Continuous deployment script (cron-driven on TrueNAS)
   gha-image-age-check.sh    # CI: flags stale container images
   gha-trivy-image-scan.sh   # CI: Trivy vulnerability scan of all images
+  image-exposure.sh         # Derives each container's exposure tier per host (JSON)
+  gha-image-risk-report.sh  # CI: non-blocking image risk report (KEV/EPSS likelihood)
+  check-exception-statements.sh # Lint: README exception blocks state impact, likelihood, risk
 
 docs/
   ARCHITECTURE.md        # Compose patterns, container security, networking, directory conventions
@@ -120,10 +126,13 @@ Read `docs/ARCHITECTURE.md` (compose patterns) and `docs/INFRASTRUCTURE.md` (UID
 - **Health checks**: Mandatory on every service (required for `--wait` deploys).
 - **Init containers**: Required when a service uses `user: "UID:GID"` with writable volumes. Use the busybox init pattern from ARCHITECTURE.md. Must only chown `./data` (runtime) paths — **never** chown `./config` (git-tracked) directories.
 - **Config volumes**: `./config` directories must always be mounted `:ro`. No container may write to git-tracked config at runtime. If runtime writes are needed, copy to `./data` in an init container.
-- **Networks**: Each app gets its own `<app>-frontend` network. Must be added to `services/traefik/compose.yaml`.
+- **Networks**: Each app gets its own `<app>-frontend` network. Must be added to `services/traefik/compose.yaml`. Every network a compose file defines sets `enable_ipv6: false`: IPv4 `ClientIP` and allowlist rules do not match IPv6 clients (`tests/traefik/networks.bats`). A pinned IPAM subnet must not overlap any other compose network or one claimed in an open PR; the same test fails on overlaps (see [Fixed Subnets](../docs/ARCHITECTURE.md#fixed-subnets)).
+- **Trusted proxies**: Pin a fixed `/29` and a static Traefik `ipv4_address` (base + 6, outside an `ip_range` of the lower `/30`) only for apps that use the client IP for security decisions (login rate limits, IP bans, trusted networks, audit logs). Trust exactly that one address in the app, never `true`, a hop count, `172.16.0.0/12` or the whole subnet, and add a test that keeps the setting, Traefik's address and the IPAM in step. Leave other apps on Docker's defaults. Examples: jwt-gate (`172.30.100.158`), changedetection (#1924). See [Trusted Proxies and Static Addresses](../docs/ARCHITECTURE.md#trusted-proxies-and-static-addresses).
+- **Changing an existing network**: A PR that changes `enable_ipv6`, IPAM/subnet, `internal` or the driver of a network that already exists must state in its description that the owner pauses scheduled DCCD before merging, and link [Recreating Networks After a Configuration Change](../docs/ARCHITECTURE.md#recreating-networks-after-a-configuration-change). New networks need no such step. See [Changing an Existing Docker Network](../docs/CONTRIBUTING.md#changing-an-existing-docker-network).
+- **Router entrypoints and Gatus monitors**: Every Traefik router sets `entrypoints` (without it, a router also attaches to the unauthenticated `monitoring` entrypoint). An `<app>-monitor` router matches only ``Host(...) && Path(`<gatus.url path>`) && Method(`GET`)``; prefer a dedicated health endpoint over `/`. Enforced by `tests/monitoring/routers.bats`. See [Gatus Internal Monitoring Entrypoint](../docs/ARCHITECTURE.md#gatus-internal-monitoring-entrypoint).
 - **Volumes**: Mount `:ro` wherever the container only reads.
 - **Shared env**: All stacks reference `../shared/env/tz.env` for timezone.
-- **Homepage icons**: Every `homepage.icon` uses the project's official logo: `sh-<name>` (selfh.st) first, then dashboard-icons (`<name>.svg`/`<name>.png`), then the project's own file via an absolute URL pinned to a full commit SHA. Use the light/white variant when the default logo is dark (the dashboard uses a dark theme), check the actual file because `-light`/`-dark` meanings differ between catalogues, and confirm the URL returns HTTP 200. `mdi-`/`si-` icons are allowed only with a same-line `# generic-icon: <reason>` comment, enforced by `tests/homepage/icons.bats`. See [Homepage Dashboard Icons](../docs/ARCHITECTURE.md#homepage-dashboard-icons).
+- **Homepage icons**: Service tiles (`homepage.icon` labels, `services.yaml`) and bookmarks (`bookmarks.yaml`) use the target's official logo: `sh-<name>` (selfh.st) first, then dashboard-icons (`<name>.svg`/`<name>.png`), then the project's own file via an absolute URL pinned to a full commit SHA; a bookmark to a hosted site with no source repository may use the site's own icon URL. The logo must stand out on the dark slate theme: use the light/white variant for dark or thin glyphs (e.g. `sh-mosquitto-light`), avoid opaque light-coloured square tiles, check the actual file because `-light`/`-dark` meanings differ between catalogues, confirm the URL returns HTTP 200, and render the dashboard to look at it. `mdi-`/`si-` icons need a same-line `# generic-icon: <reason>` comment and are allowed only when the project has no logo, when every official mark is unusable on the dark theme (coloured glyph, reason names the rejected marks), or for `settings.yaml` `layout:` group headings (`mdi-<name>-#<tailwind-400-hex>`). `tests/homepage/icons.bats` enforces this. See [Homepage Dashboard Icons](../docs/ARCHITECTURE.md#homepage-dashboard-icons).
 
 ### Upstream Dependency Maintenance
 
@@ -141,6 +150,13 @@ Read `docs/ARCHITECTURE.md` (compose patterns) and `docs/INFRASTRUCTURE.md` (UID
   explicitly reviewed and narrowly excepted under the Architecture policy.
   Investigate reachability/applicability; do not impose blind global zero-CVE
   requirements or treat successful runtime tests as security approval.
+- Every exception and risk statement states Impact, Likelihood (exposure tier
+  from `scripts/image-exposure.sh`, reachability, CISA KEV/EPSS with date) and
+  Risk; see
+  [Exception Risk Statements](../docs/ARCHITECTURE.md#exception-risk-statements).
+  Agents never approve exceptions on their own: they fill in the approval
+  fields only from the owner's explicit chat decision, quoted verbatim with
+  its date.
 - Keep remediation upstream, not in downstream patched dependency locks or
   forks. A blocked implementation remains a candidate; do not provide a
   deploy-now handoff before its adoption gate is cleared.
@@ -169,6 +185,12 @@ The documented `yq` dependency for `dccd.sh -S <server>` is separate: it
 applies to non-TrueNAS server mode and is explicitly installed by that server's
 provisioning.
 
+**Secrets and sudo audit logging:** TrueNAS 24.10 to 25.10 sudo logs the argv
+and environment of every child process of a cron job. Host scripts must never
+export secrets or put them on argv: read keys with `read_dotenv_value` into
+unexported variables and pass secrets on stdin. See
+[Sudo Audit Logging and Secret Hygiene](../docs/INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene).
+
 ## Adding a New App
 
 Use the skill at `.github/skills/new-docker-app/SKILL.md` as a checklist. Key steps:
@@ -179,7 +201,7 @@ Use the skill at `.github/skills/new-docker-app/SKILL.md` as a checklist. Key st
 4. Add the app's frontend network to `services/traefik/compose.yaml`
 5. Add DNS records to `services/adguard/config/unbound/a-records.conf`
 6. Update `README.md` (apps table + dataset list)
-7. Update `docs/INFRASTRUCTURE.md` (UID/GID table), `docs/ARCHITECTURE.md` (init container table), and `docs/BACKUP.md` (Covered Databases table or Persistent State Inventory)
+7. Update `docs/INFRASTRUCTURE.md` (UID/GID table), `docs/ARCHITECTURE.md` (init container table), and `docs/BACKUP.md` (Covered Databases table or Persistent State Inventory). App-specific sections (access model, storage, restore runbook) go in `services/<app>/README.md`, not the central docs, and prose must not list or count services.
 8. Create `services/<app>/README.md` with per-service documentation, including a Database Backup section for any embedded database, then run `bash scripts/generate-docs-symlinks.sh` and add the entry to the `Services:` section in `mkdocs.yml`
 9. Validate: `docker compose -f services/<app>/compose.yaml config --quiet`
 10. If the app will run on a non-TrueNAS server, add it to the appropriate server in `servers.yaml`
@@ -244,7 +266,7 @@ Full procedure and rationale: `.github/skills/new-docker-app/SKILL.md` (Step 3) 
 - **Every stateful database needs an application-consistent backup sidecar** (`tiredofit/db-backup` v4, or the maintained `nfrastack/db-backup` 4.9.2 compatibility release) unless a reviewed exception documents why ZFS snapshots alone are sufficient — written down in the service README and `docs/BACKUP.md`, never left implicit.
 - Backup sidecars must produce **encrypted** (`DEFAULT_ENCRYPT=TRUE` / GPG), ZSTD-compressed, SHA1-checksummed dumps written to `./backups/db-backup` — never `./data` or `./config` — with 48-hour (`DEFAULT_CLEANUP_TIME=2880`) retention.
 - Name the sidecar container `<app>-db-backup`. `dccd.sh -B` (default via `dccd-all`) discovers backups by this `*-db-backup` naming convention and fails the deploy if one exits non-zero or is stale.
-- Document restore steps in `docs/BACKUP.md` and link to them from the service's README.
+- Document app-specific restore steps in the service README and link to the engine-generic steps in `docs/BACKUP.md`.
 - Exercise a representative synthetic backup/restore test (seed data → back up → decrypt/decompress → restore into a scratch instance) before merging a new sidecar — the weekly CI job only proves the generic workflow, not this app's schema.
 - End the delivered response with an honest status report, not a claim of production deployment: state the backup behavior actually implemented (cadence, compression/checksum/encryption, retention, output path), the synthetic restore evidence actually obtained (or that it has not yet been run), the exact post-merge operator deployment/run steps required (`dccd-app <app>` then `dccd-all`), and a link to the documented restore path. Only say the sidecar "deployed" or "ran successfully" when real host evidence exists for that run; otherwise describe it as implemented and synthetically validated, pending the operator's post-merge deployment.
 
@@ -269,6 +291,7 @@ Use the skill at `.github/skills/retire-docker-app/SKILL.md` as a checklist. Key
 - **`-S <server>` flag**: Deploys only apps assigned to a server. Mutually exclusive with `-a` and `-t`. Requires `yq` on PATH.
 - **Compose overrides**: `services/<app>/compose.<server>.yaml` files are auto-detected and applied as Docker Compose overrides. Use these for server-specific network lists, labels, or ports.
 - **Per-server Age keys**: `.sops.yaml` creation_rules scope decryption access per server. Run `scripts/generate-sops-rules.sh` after changing server-app mappings.
+- **`image-exposure.yaml`**: A new server in `servers.yaml` also needs a host entry (`reach` and `reason`) here. `scripts/image-exposure.sh` fails without it.
 
 ## Key Gotchas
 

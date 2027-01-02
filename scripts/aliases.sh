@@ -29,8 +29,99 @@ fi
 # shellcheck disable=SC2154 # $header is assigned by read inside the alias at runtime
 alias dps='sudo docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Image}}" | (read -r header; echo "$header"; sort)'
 
-# Show only unhealthy or exited containers
-alias dps-bad='sudo docker ps -a --format "table {{.Names}}\t{{.Status}}" --filter "health=unhealthy" --filter "status=exited"'
+# List containers that need attention: unhealthy, restarting, dead, exited with
+# a non-zero code, or still in health "starting" after 5 minutes. One-shot init
+# containers that exited 0 are skipped. Returns 1 when any are listed, 2 on error.
+# Usage: dps-bad [-l [lines]]   (-l also prints each one's last log lines, default 20)
+dps_bad() {
+    local log_lines=0 rows found="" width=4
+    local ctr_name ctr_state ctr_status problem exit_code age mins rest
+
+    case "$#:${1:-}" in
+    0:) ;;
+    1:-l) log_lines=20 ;;
+    2:-l) log_lines="$2" ;;
+    *) log_lines="" ;;
+    esac
+    case "${log_lines}" in
+    '' | *[!0-9]*)
+        echo "Usage: dps-bad [-l [lines]]" >&2
+        return 2
+        ;;
+    *) ;;
+    esac
+
+    rows=$(sudo docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}') || {
+        echo "ERROR: docker ps failed." >&2
+        return 2
+    }
+
+    while IFS='|' read -r ctr_name ctr_state ctr_status; do
+        [ -n "${ctr_name}" ] || continue
+        problem=""
+        exit_code="-"
+        case "${ctr_status}" in
+        "Exited ("* | "Restarting ("*)
+            exit_code="${ctr_status#*"("}"
+            exit_code="${exit_code%%")"*}"
+            ;;
+        *) ;;
+        esac
+        case "${ctr_state}" in
+        restarting | dead) problem="${ctr_state}" ;;
+        exited) [ "${exit_code}" = "0" ] || problem="exited" ;;
+        running)
+            case "${ctr_status}" in
+            *"(unhealthy)"*) problem="unhealthy" ;;
+            *"(health: starting)"*)
+                age="${ctr_status#Up }"
+                age="${age%%" ("*}"
+                case "${age}" in
+                *hour* | *day* | *week* | *month* | *year*) problem="starting" ;;
+                [0-9]*" minutes")
+                    mins="${age%% *}"
+                    [ "${mins}" -lt 5 ] || problem="starting"
+                    ;;
+                *) ;;
+                esac
+                ;;
+            *) ;;
+            esac
+            ;;
+        *) ;;
+        esac
+        [ -n "${problem}" ] || continue
+        [ "${#ctr_name}" -le "${width}" ] || width="${#ctr_name}"
+        found="${found}${ctr_name}|${problem}|${exit_code}|${ctr_status}
+"
+    done <<EOF
+${rows}
+EOF
+
+    if [ -z "${found}" ]; then
+        echo "All containers healthy."
+        return 0
+    fi
+
+    found=$(printf '%s' "${found}" | sort)
+    printf "%-${width}s  %-10s  %-4s  %s\n" NAME PROBLEM EXIT STATUS
+    while IFS='|' read -r ctr_name problem exit_code ctr_status; do
+        printf "%-${width}s  %-10s  %-4s  %s\n" "${ctr_name}" "${problem}" "${exit_code}" "${ctr_status}"
+    done <<EOF
+${found}
+EOF
+
+    if [ "${log_lines}" -gt 0 ]; then
+        while IFS='|' read -r ctr_name rest; do
+            printf '\n==> %s (last %s log lines) <==\n' "${ctr_name}" "${log_lines}"
+            sudo docker logs --tail "${log_lines}" "${ctr_name}" 2>&1 </dev/null
+        done <<EOF
+${found}
+EOF
+    fi
+    return 1
+}
+alias dps-bad='dps_bad'
 
 # Follow logs for a container: dlog <container-name>
 dlog() {
@@ -92,7 +183,7 @@ dccd_down() {
         *)
             # Support comma-separated names within a single argument (e.g. "app1,app2")
             arg_rest="${arg}"
-            while case "${arg_rest}" in *,*) true ;; *) false ;; esac do
+            while [[ "${arg_rest}" == *,* ]]; do
                 arg_part="${arg_rest%%,*}"
                 arg_rest="${arg_rest#*,}"
                 apps="${apps}${arg_part}
@@ -344,20 +435,22 @@ alias dccd-graceful='dccd_graceful'
 
 # Force-deploy one or more apps: dccd-app <app1> <app2> ... or dccd-app app1,app2,...
 # Example: dccd-app traefik   or   dccd-app dozzle drawio traefik   or   dccd-app dozzle,drawio,traefik
-# Apps deploy in argument order; stop on the first failure and return its status.
+# All apps deploy in one dccd run (one pull, decrypt and login, one summary),
+# in the normal dccd order. dccd fails before decrypting anything if any name
+# is not a deployable app.
 dccd_app() {
     if [ -z "${APPS_DIR:-}" ]; then
         echo "ERROR: APPS_DIR is not set." >&2
         return 1
     fi
 
-    local -a apps=()
+    local -a app_args=()
     local arg rest app rc
     for arg in "$@"; do
         rest="${arg//[[:space:]]/,}"
         while :; do
             app="${rest%%,*}"
-            [ -z "${app}" ] || apps+=("${app}")
+            [ -z "${app}" ] || app_args+=(-a "${app}")
             case "${rest}" in
             *,*) rest="${rest#*,}" ;;
             *) break ;;
@@ -365,23 +458,21 @@ dccd_app() {
         done
     done
 
-    if [ "${#apps[@]}" -eq 0 ]; then
+    if [ "${#app_args[@]}" -eq 0 ]; then
         echo "Usage: dccd-app <app1> [app2 ...] or dccd-app app1,app2,..." >&2
         return 1
     fi
 
-    for app in "${apps[@]}"; do
-        if bash "${APPS_DIR}/scripts/dccd.sh" \
-            -d "${APPS_DIR}" \
-            -k "${APPS_DIR}/age.key" \
-            -x shared "${DCCD_MODE[@]}" -f -a "${app}"; then
-            continue
-        else
-            rc=$?
-            echo "ERROR: dccd-app failed for '${app}' (exit ${rc})." >&2
-            return "${rc}"
-        fi
-    done
+    if bash "${APPS_DIR}/scripts/dccd.sh" \
+        -d "${APPS_DIR}" \
+        -k "${APPS_DIR}/age.key" \
+        -x shared "${DCCD_MODE[@]}" -f "${app_args[@]}"; then
+        return 0
+    else
+        rc=$?
+        echo "ERROR: dccd-app failed (exit ${rc})." >&2
+        return "${rc}"
+    fi
 }
 alias dccd-app='dccd_app'
 
@@ -409,6 +500,29 @@ alias destroy-app='destroy_app'
 
 # View recent dccd cron job logs from the system journal (syslog tag set by logger -t dccd)
 alias dccd-logs='sudo journalctl -t dccd -n 200 --no-pager'
+
+########################################
+# DNS
+########################################
+
+# Read-only AdGuard/Unbound/Redis diagnostics; paste the output when DNS misbehaves.
+# Extra names are looked up through every resolver: dns-diag plex example.com
+dns_diag() {
+    bash "${APPS_DIR}/scripts/dns-diagnostics.sh" -d "${APPS_DIR}" "$@"
+}
+alias dns-diag='dns_diag'
+
+########################################
+# Storage
+########################################
+
+# Read-only report of where ZFS pool space goes: pools, datasets, snapshots,
+# Docker and optionally du. Paste the output when a pool keeps filling up.
+# Examples: storage-report   storage-report --growth   storage-report --du /mnt/vm-pool/apps/services/immich
+storage_report() {
+    bash "${APPS_DIR}/scripts/storage-report.sh" "$@"
+}
+alias storage-report='storage_report'
 
 ########################################
 # SOPS
@@ -443,7 +557,7 @@ halp() {
     cat <<'EOF'
 Docker:
   dps               Show all containers (name, status, image)
-  dps-bad           Show only unhealthy or exited containers
+  dps-bad [-l [n]]  List containers needing attention (exit 1 if any); -l adds last n log lines
   dlog <name>       Follow logs for a container
   dre  <app>        Restart a compose stack by app name
   ddown <app>       Bring down a compose stack by app name
@@ -455,12 +569,18 @@ Docker:
 DCCD:
   dccd-all          Force-deploy all apps
   dccd-graceful     Graceful deploy (only restart changed)
-  dccd-app <apps>   Force-deploy one or more apps (space or comma separated)
+  dccd-app <apps>   Force-deploy one or more apps in one run (space or comma separated)
   dccd-decrypt      Decrypt all SOPS env files (no deploy)
   dccd-logs         View recent dccd cron job logs
 
 Destroy (TrueNAS, per-item confirmation):
   destroy-app [--dry-run] [--purge] <app>   Wipe an app's data; --purge also removes dataset/account
+
+DNS:
+  dns-diag [names]  Read-only AdGuard/Unbound/Redis diagnostics (paste the output)
+
+Storage:
+  storage-report [opts]  Read-only pool/dataset/snapshot/Docker usage; --growth, --du PATH, -h
 
 SOPS:
   sops-rekey [dir]  Regenerate .sops.yaml and re-encrypt all secrets

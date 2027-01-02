@@ -13,44 +13,44 @@ Memos provides a lightweight place to capture and organize notes while keeping t
 
 ## Access
 
-| URL                           | Auth                                 | Description |
-| ----------------------------- | ------------------------------------ | ----------- |
-| `https://memos.${DOMAINNAME}` | Traefik Forward Auth + Memos account | Web UI      |
+| URL | Auth | Description |
+| - | - | - |
+| `https://memos.${DOMAINNAME}` | Traefik Forward Auth + Memos account | Web UI |
 
-Traefik applies `chain-auth@file` before requests reach Memos, which then uses its own account authentication.
+Traefik applies `chain-auth-memos@file` before requests reach Memos, which then uses its own account authentication.
 
 ## Architecture
 
 - **Image**: `docker.io/neosmemo/memos:0.30.0`
 - **User/Group**: `3129:3129` (`svc-app-memos`)
 - **Network**: `memos-frontend` (Traefik-facing)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware
+- **Reverse proxy**: Traefik with `chain-auth-memos@file` middleware (`chain-auth` with `middlewares-memos-secure-headers`, whose Permissions-Policy allows `microphone=(self)` for audio memos and `geolocation=(self)` for inserting the current location, see [Permissions-Policy](../ARCHITECTURE.md#permissions-policy))
 - **Storage**: `./data` is mounted at `/var/opt/memos`
 - **Init image**: `docker.io/library/busybox:1.38.0`
 
 ### Services
 
-| Container         | Role                                                                             |
-| ----------------- | -------------------------------------------------------------------------------- |
-| `memos-init`      | One-shot init: chowns `./data` to `3129:3129`                                    |
-| `memos`           | Non-root Memos application using SQLite                                          |
+| Container | Role |
+| - | - |
+| `memos-init` | One-shot init: chowns `./data` to `3129:3129` |
+| `memos` | Non-root Memos application using SQLite |
 | `memos-db-backup` | One-shot `tiredofit/db-backup` sidecar — see [Database Backup](#database-backup) |
 
 ### Volumes
 
-| Host path             | Container path   | Purpose                                      |
-| --------------------- | ---------------- | -------------------------------------------- |
-| `./data`              | `/var/opt/memos` | SQLite database and locally uploaded assets  |
-| `./data` (`:ro`)      | `/memos-data`    | Read-only source for `memos-db-backup`       |
-| `./backups/db-backup` | `/backup`        | Encrypted, compressed database backup output |
+| Host path | Container path | Purpose |
+| - | - | - |
+| `./data` | `/var/opt/memos` | SQLite database and locally uploaded assets |
+| `./data` (`:ro`) | `/memos-data` | Read-only source for `memos-db-backup` |
+| `./backups/db-backup` | `/backup` | Encrypted, compressed database backup output |
 
 ## Secrets
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable            | Purpose                                                                       |
-| ------------------- | ----------------------------------------------------------------------------- |
-| `DOMAINNAME`        | Existing user-supplied deployment domain used for Traefik routing             |
+| Variable | Purpose |
+| - | - |
+| `DOMAINNAME` | Existing user-supplied deployment domain used for Traefik routing |
 | `DB_ENC_PASSPHRASE` | Encrypts the `memos-db-backup` SQLite backup (GPG, via `tiredofit/db-backup`) |
 
 Memos itself does not require any application-generated random secrets;
@@ -63,15 +63,15 @@ The `memos-db-backup` sidecar (`tiredofit/db-backup`) produces an
 application-consistent SQLite backup that is independent of the broader
 `./data` coverage described below:
 
-| Property    | Value                                                                                                                                                                                                                                                                                   |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cadence     | One-shot — runs whenever a full `dccd.sh`/`dccd-all` deployment starts it (`MODE=MANUAL`, exits after one run); cadence follows the operator's deployment/cron schedule (documented as every 15 minutes with `-f` on TrueNAS) rather than an intrinsic in-container or nightly schedule |
-| Source      | `/memos-data/memos_prod.db` (`./data` mounted `:ro`), read via the SQLite Online Backup API — produces a binary database file copy, not a plain-text SQL dump                                                                                                                           |
-| Compression | ZSTD                                                                                                                                                                                                                                                                                    |
-| Checksum    | SHA1 sidecar file                                                                                                                                                                                                                                                                       |
-| Encryption  | GPG, via `DB_ENC_PASSPHRASE`                                                                                                                                                                                                                                                            |
-| Retention   | 2880 minutes (48 hours)                                                                                                                                                                                                                                                                 |
-| Output      | `services/memos/backups/db-backup/`                                                                                                                                                                                                                                                     |
+| Property | Value |
+| - | - |
+| Cadence | One-shot — runs whenever a full `dccd.sh`/`dccd-all` deployment starts it (`MODE=MANUAL`, exits after one run); cadence follows the operator's deployment/cron schedule (documented as every 15 minutes with `-f` on TrueNAS) rather than an intrinsic in-container or nightly schedule |
+| Source | `/memos-data/memos_prod.db` (`./data` mounted `:ro`), read via the SQLite Online Backup API — produces a binary database file copy, not a plain-text SQL dump |
+| Compression | ZSTD |
+| Checksum | SHA1 sidecar file |
+| Encryption | GPG, via `DB_ENC_PASSPHRASE` |
+| Retention | 2880 minutes (48 hours) |
+| Output | `services/memos/backups/db-backup/` |
 
 `dccd-all` runs the default `dccd.sh -B` backup-freshness check, which
 verifies `memos-db-backup` exited `0` and finished within the last 48 hours —

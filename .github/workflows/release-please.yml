@@ -35,35 +35,9 @@ concurrency:
 jobs:
   release-please:
     # renovate: datasource=github-tags depName=DevSecNinja/.github
-    uses: DevSecNinja/.github/.github/workflows/release-please.yml@e28a49a14d4530962b165e0d35a8a331b2b42f23 # v3.7.1
+    uses: DevSecNinja/.github/.github/workflows/release-please.yml@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
     permissions:
       contents: write
       pull-requests: write
     secrets:
       AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
-
-  # --- Page on main-branch release-please failure (homelab IRM pager) ---
-  # Fires when release-please failed — covers both the version-PR phase
-  # and the post-merge tag/release-publish phase, since both run inside
-  # the same reusable workflow now that `skip-github-release: false`.
-  # Workflow_dispatch reruns also page so manual reruns are observable.
-  notify-irm:
-    name: Notify Grafana IRM
-    needs:
-      - release-please
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - name: Harden runner
-        # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
-
-      - name: Notify Grafana IRM
-        uses: DevSecNinja/.github/.github/actions/notify-irm@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
-        with:
-          webhook-url: ${{ secrets.GRAFANA_IRM_WEBHOOK_URL }}
-          # `needs.*.result` is system-controlled, safe to interpolate.
-          job-failed: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-          resolve-on-success: "false"

@@ -12,17 +12,26 @@ Having a self-hosted diagramming tool means your diagrams never leave your netwo
 
 ## Access
 
-| URL                          | Description                   |
-| ---------------------------- | ----------------------------- |
+| URL | Description |
+| - | - |
 | `https://draw.${DOMAINNAME}` | Web UI (Traefik forward-auth) |
 
 ## Architecture
 
-- **Image**: [jgraph/drawio](https://github.com/jgraph/drawio) (Jetty-based)
+- **Image**: [jgraph/drawio](https://github.com/jgraph/docker-drawio) (draw.io's own server on workerd; no Java or Tomcat since 33.0)
 - **User/Group**: `3119:3119` (`svc-app-drawio`)
 - **Networks**: `drawio-frontend` (Traefik-facing)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware
-- **Stateless**: No persistent volumes, no init container — all writable paths covered by tmpfs
+- **Reverse proxy**: Traefik with `chain-auth@file` middleware, to plain http on port 8080
+- **Stateless**: No persistent volumes, no init container. The root filesystem is read-only and the server writes only to the `/tmp` tmpfs (the self-signed certificate for port 8443, which Traefik does not use)
+- **Health check**: the image's own `/opt/drawio/healthcheck.sh`, which requests the editor page with `curl`. The image has no `wget`
+- **`/proxy` and `/embed2.js` `fetch=`**: both off, because `ENABLE_DRAWIO_PROXY`, `DRAWIO_SERVER_URL` and `DRAWIO_BASE_URL` are unset. The start-up NOTICE about `DRAWIO_PROXY_DENIED_ADDRESSES` and the missing public IPv4 address therefore needs no action. Set `DRAWIO_PROXY_DENIED_ADDRESSES` before turning either feature on (see the [upstream README](https://github.com/jgraph/docker-drawio/blob/v33.0.3/README.md))
+
+<!-- dprint-ignore -->
+!!! note "Chat dictation is blocked on purpose"
+    The shared Permissions-Policy denies the microphone (`microphone=()`), so the
+    chat dictate button (Web Speech API) does not work. This is an accepted loss;
+    the shared policy is not loosened for it. See
+    [Permissions-Policy](../ARCHITECTURE.md#permissions-policy).
 
 ## Secrets
 

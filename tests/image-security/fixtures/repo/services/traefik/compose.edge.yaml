@@ -1,0 +1,6 @@
+---
+# Only the edge host publishes the admin entrypoint.
+services:
+  traefik:
+    ports:
+      - "9000:9000"

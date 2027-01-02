@@ -39,7 +39,7 @@ collect_missing() {
         [[ -d "${dir}" ]] || continue
         local dir_name
         dir_name="$(basename "${dir}")"
-        if ! zfs list -H -o mountpoint 2>/dev/null | grep -qx "${dir%/}"; then
+        if ! grep -qx "${dir%/}" < <(zfs list -H -o mountpoint 2>/dev/null); then
             result+=("${dir_name}")
         fi
     done
@@ -123,7 +123,7 @@ read -r -p "Press ENTER when all datasets have been created..." _
 log_state "Verifying datasets"
 not_created=()
 for name in "${missing[@]}"; do
-    if ! zfs list -H -o mountpoint 2>/dev/null | grep -qx "${SERVICES_PATH}/${name}"; then
+    if ! grep -qx "${SERVICES_PATH}/${name}" < <(zfs list -H -o mountpoint 2>/dev/null); then
         not_created+=("${name}")
     fi
 done

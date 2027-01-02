@@ -1,0 +1,23 @@
+// agents.entries.karakeep: the whole read-only Karakeep agent (README
+// "Karakeep Access"). The tool policy is the nested include of
+// karakeep-tools.json5. No workspace or agentDir: the agent keeps OpenClaw's
+// default paths, as before. The avatar is config/avatars/karakeep.svg, the
+// official Karakeep favicon (AGPL-3.0), as a data URI: a white glyph in dark
+// mode and a black one in light mode (prefers-color-scheme), chosen for the
+// owner's dark mode. tests/openclaw/config-as-code.bats keeps the two identical.
+{
+  identity: {
+    name: "Karakeep",
+    theme: "concise, helpful, read-only",
+    // Bookmark emoji, the fallback when the avatar cannot be shown.
+    emoji: "\uD83D\uDD16",
+    avatar: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNTUgMzU0Ij4KICAgIDxzdHlsZT4KICAgICAgICBwYXRoIHsgZmlsbDogIzAwMDAwMDsgfQogICAgICAgIEBtZWRpYSAocHJlZmVycy1jb2xvci1zY2hlbWU6IGRhcmspIHsKICAgICAgICAgICAgcGF0aCB7IGZpbGw6ICNmZmZmZmY7IH0KICAgICAgICB9CiAgICA8L3N0eWxlPgogICAgPGcgdHJhbnNmb3JtPSJtYXRyaXgoMSwwLDAsMSwtMjMyLC0xMTgpIj4KICAgICAgICA8cGF0aCBkPSJNNTY1LjMzLDExOC43OUwyNTMuMDIsMTE4Ljc5QzI0MS40NiwxMTguNzkgMjMyLjA5LDEyOC4xNiAyMzIuMDksMTM5LjcyTDIzMi4wOSw0NTAuNDRDMjMyLjA5LDQ2MiAyNDEuNDYsNDcxLjM3IDI1My4wMiw0NzEuMzdMNTY1LjMzLDQ3MS4zN0M1NzYuODksNDcxLjM3IDU4Ni4yNiw0NjIgNTg2LjI2LDQ1MC40NEw1ODYuMjYsMTM5LjcyQzU4Ni4yNiwxMjguMTYgNTc2Ljg5LDExOC43OSA1NjUuMzMsMTE4Ljc5Wk0zODYuODUsNDE5LjU3QzM4Ni44NSw0MjIuNTggMzg0LjQsNDI1LjAzIDM4MS4zOSw0MjUuMDNMMjg1LjExLDQyNS4wM0MyODIuMSw0MjUuMDMgMjc5LjY1LDQyMi41OCAyNzkuNjUsNDE5LjU3TDI3OS42NSwxNjkuNDNDMjc5LjY1LDE2Ni40MiAyODIuMSwxNjMuOTYgMjg1LjExLDE2My45NkwzNzkuODcsMTYzLjk2QzM4Mi44OCwxNjMuOTYgMzg1LjMzLDE2Ni40MSAzODUuMzMsMTY5LjQzTDM4NS4zMywyNjQuNjRDMzg1LjMzLDI2NC42NCAzODQuODEsMzA1LjYxIDM4Ni44NSwzMzcuNzZMMzg2Ljg1LDQxOS41OEwzODYuODUsNDE5LjU3Wk01MzcuMTksNDE5LjU3QzUzNy4xOSw0MjMuOTIgNTMyLjM2LDQyNi41MiA1MjguNzUsNDI0LjE0TDQ4NC44NSwzOTUuNDRDNDgyLjk1LDM5NC4xOCA0ODAuNSwzOTQuMjUgNDc4LjY0LDM5NS41OUw0NDAuMTYsNDIzLjRDNDM4LjU2LDQyNC41OSA0MzYuNjcsNDI0LjY2IDQzNS4wNyw0MjQuMDdDNDMzLjY2LDQyMy4wNyA0MzIuNzMsNDIxLjQzIDQzMi43Myw0MTkuNTdMNDMyLjczLDIyNS4zNEM0MzcuOTQsMjI0LjM0IDQ0My43MywyMjMuNzggNDUwLjQzLDIyMy43OEM0ODMuMjksMjIzLjc4IDUzNy4yLDI0Mi4zNyA1MzcuMiwyOTQuNzhMNTM3LjIsNDE5LjU4TDUzNy4xOSw0MTkuNTdaIi8+CiAgICA8L2c+Cjwvc3ZnPgo=",
+  },
+  description: "Read-only search of your saved bookmarks",
+  recommendedPrompts: [
+    "Show my most recently saved bookmarks",
+    "What did I save this week?",
+    "Find my bookmarks about home automation",
+  ],
+  tools: { $include: "./karakeep-tools.json5" },
+}

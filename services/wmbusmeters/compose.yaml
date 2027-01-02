@@ -39,7 +39,7 @@ services:
   # USB device must be accessible by the container UID. On TrueNAS, use
   # udev rules or set the device permissions to allow access.
   wmbusmeters:
-    image: docker.io/wmbusmeters/wmbusmeters:release-3.1.0@sha256:7a7c2489cb0333c399e2323b23bffdca906d01156c89405e1ddf3179ec381232
+    image: docker.io/wmbusmeters/wmbusmeters:release-3.1.1@sha256:bc36af48c90c2823d66faa09637343bd0a39947efa0dfd6ab4b098424c3c633d
     container_name: wmbusmeters
     depends_on:
       wmbusmeters-init:
@@ -85,8 +85,7 @@ services:
       # Homepage
       - homepage.group=IoT
       - homepage.name=wmbusmeters
-      # Neither icon catalogue carries wmbusmeters; use the official add-on icon, pinned to a commit.
-      - homepage.icon=https://cdn.jsdelivr.net/gh/wmbusmeters/wmbusmeters-ha-addon@28a3ce89a7832a58249570357e95cdd80ba59922/wmbusmeters-ha-addon/icon.png
+      - homepage.icon=mdi-gauge-#38bdf8 # generic-icon: wmbusmeters only publishes opaque white-square marks (add-on M-Bus tile, org avatar)
       - homepage.description=Wireless M-Bus smart meter reader
       # Config hash — triggers container recreation when ./config changes
       - "config.sha256=${CONFIG_HASH:-}"

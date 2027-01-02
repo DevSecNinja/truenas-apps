@@ -1,11 +1,11 @@
 ---
 services:
-  # jgraph/drawio is a stateless Jetty-based web application. It has no
-  # persistent volumes and requires no init container — all writable paths are
-  # covered by tmpfs mounts. The image does not support PUID/PGID env vars;
-  # the process is launched under the hardcoded user: directive instead.
+  # jgraph/drawio (33.x and later) runs draw.io's own server on workerd; there
+  # is no Java or Tomcat. It is stateless: no persistent volumes and no init
+  # container. The server writes only to /tmp (tmpfs below). The image does not
+  # support PUID/PGID env vars; the process runs under the user: directive.
   drawio:
-    image: docker.io/jgraph/drawio:32.7.4@sha256:921c8c2e76778765e37632086c45de50176ff5f17c5b123ff6c1f8dbf96b4da5
+    image: docker.io/jgraph/drawio:33.0.3@sha256:f9ef8906a8079f5f87fe0ccdf26a15af323d6e41988cc03f768d2b939a9e6933
     container_name: drawio
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -30,15 +30,15 @@ services:
       - ALL
     read_only: true
     tmpfs:
-      # Java / Jetty write temp and work files to /tmp at runtime
+      # The server's self-signed https certificate for 8443 (unused behind
+      # Traefik) and its CA bundle are written here at start
       - /tmp
     healthcheck:
+      # The image ships curl, not wget; its own script requests the editor
+      # page on http://localhost:8080
       test:
         - "CMD"
-        - "wget"
-        - "--spider"
-        - "-q"
-        - "http://127.0.0.1:8080"
+        - "/opt/drawio/healthcheck.sh"
       interval: 15s
       timeout: 5s
       retries: 3
@@ -62,7 +62,7 @@ services:
       - "traefik.http.routers.drawio-rtr.service=drawio"
       - "traefik.http.services.drawio.loadbalancer.server.port=8080"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.drawio-monitor.rule=Host(`draw.${DOMAINNAME}`)"
+      - "traefik.http.routers.drawio-monitor.rule=Host(`draw.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.drawio-monitor.entrypoints=monitoring"
       - "traefik.http.routers.drawio-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.drawio-monitor.service=drawio"
@@ -76,3 +76,4 @@ services:
 networks:
   drawio-frontend:
     name: drawio-frontend
+    enable_ipv6: false

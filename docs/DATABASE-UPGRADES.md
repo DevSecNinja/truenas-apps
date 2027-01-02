@@ -67,13 +67,23 @@ gatus-db-upgrade:
 
 ### Routine upgrade (e.g., 18.x → 19.x)
 
-1. Merge the Renovate PR that bumps both image tags:
+Major PostgreSQL and pgautoupgrade updates don't open a PR on their own. The
+[`renovate.json5`](https://github.com/DevSecNinja/truenas-apps/blob/main/renovate.json5)
+rule **Hold PostgreSQL and pgautoupgrade major updates for Dependency Dashboard
+approval (#1955)** holds them in the Dependency Dashboard
+([#115](https://github.com/DevSecNinja/truenas-apps/issues/115)). PostgreSQL 19
+stays on hold until the prerequisites in
+[#1955](https://github.com/DevSecNinja/truenas-apps/issues/1955) are met: the
+backup sidecar's `pg_dump` must support the new major.
+
+1. Tick the update's approval checkbox in the Dependency Dashboard, then merge
+    the Renovate PR that bumps both image tags:
     - `postgres:<NEW>-alpine` in the main DB service
     - `pgautoupgrade/pgautoupgrade:<NEW>-alpine` in the upgrade service
     - Both must use the **same major version**.
 2. Redeploy — the upgrade runs automatically on startup.
 
-No manual steps are required.
+No manual migration steps are required.
 
 ### One-time migration: pre-18 flat layout to 18+ subdirectory layout
 

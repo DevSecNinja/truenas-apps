@@ -1,8 +1,9 @@
 ---
 services:
   # Copies config.yaml from the git-tracked ./config directory into the
-  # ./data/sidecar-config directory so the non-root gatus container can read it.
-  # Runs once, then exits.
+  # ./data/sidecar-config directory so the non-root gatus container can read it,
+  # and hands the directory and gatus-sidecar.yaml to 3103 so the non-root
+  # gatus-sidecar can write its output there. Runs once, then exits.
   # NOTE: ./config is git-tracked and must NOT be chowned — doing so changes
   # file ownership away from the deploy user and breaks git pull. It is mounted
   # :ro here; the init only writes to ./data/sidecar-config.
@@ -26,17 +27,22 @@ services:
       - "sh"
       - "-c"
       - |-
+        set -e
         if ! cmp -s /config-src/config.yaml /config/config.yaml; then
-          cp /config-src/config.yaml /config/config.yaml &&
-          chown -v 3103:3103 /config/config.yaml &&
-          chmod 644 /config/config.yaml;
+          cp /config-src/config.yaml /config/config.yaml
+          chown -v 3103:3103 /config/config.yaml
+          chmod 644 /config/config.yaml
+        fi
+        chown 3103:3103 /config
+        if [ -f /config/gatus-sidecar.yaml ]; then
+          chown 3103:3103 /config/gatus-sidecar.yaml
         fi
     volumes:
       - ./config:/config-src:ro
       - ./data/sidecar-config:/config
 
   gatus:
-    image: docker.io/twinproduction/gatus:v5.37.0@sha256:094eb186e55235db367e90e9d56140e5897b7044c41de23cde4cc18e6da1242e
+    image: docker.io/twinproduction/gatus:v5.38.0@sha256:085ed63da963728965d00a3c78aa6167e3bf135218485b893201758e079e8415
     container_name: gatus
     depends_on:
       gatus-init:
@@ -58,6 +64,11 @@ services:
       - DB_PORT=5432
       # Gatus
       - GATUS_CONFIG_PATH=/config
+      # INFO logs one line per check run, including failed checks and sent
+      # alerts. WARN suppresses Gatus's leveled INFO output; warnings, errors
+      # and the unleveled "Sending initial/reminder ... TRIGGERED" line stay.
+      # Check results stay in the UI, the database and /metrics.
+      - GATUS_LOG_LEVEL=WARN
     deploy:
       update_config:
         order: start-first
@@ -69,6 +80,8 @@ services:
     networks:
       - gatus-frontend
       - gatus-backend
+      # vmagent scrapes /metrics on :8080 here (services/vmagent).
+      - gatus-metrics
     mem_limit: ${MEM_LIMIT:-500m}
     pids_limit: 100
     security_opt:
@@ -94,7 +107,15 @@ services:
       - "traefik.enable=true"
       - "traefik.docker.network=gatus-frontend"
       ## HTTP Routers
-      - "traefik.http.routers.gatus-rtr.rule=Host(`status.${DOMAINNAME}`)"
+      ## Status page and read API (GET, HEAD) only. /metrics stays internal:
+      ## vmagent scrapes it over gatus-metrics, and Gatus routes paths without
+      ## regard to case. The one write is dccd's CD status push, which Gatus
+      ## checks against the external endpoint's bearer token.
+      - >-
+        traefik.http.routers.gatus-rtr.rule=Host(`status.${DOMAINNAME}`) &&
+        (((Method(`GET`) || Method(`HEAD`)) && !PathRegexp(`(?i)^/metrics`)) ||
+        (Method(`POST`) && PathRegexp(`^/api/v1/endpoints/[^/]+/external$`)))
+      - "traefik.http.routers.gatus-rtr.entrypoints=https"
       ## Middlewares
       - "traefik.http.routers.gatus-rtr.middlewares=chain-no-auth@file"
       ## HTTP Services
@@ -108,7 +129,7 @@ services:
   # Postgres starts as root and uses gosu to switch to the postgres user during
   # startup. cap_drop: ALL would break that privilege transition.
   gatus-db:
-    image: docker.io/library/postgres:18.6-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+    image: docker.io/library/postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     container_name: gatus-db
     depends_on:
       gatus-db-upgrade:
@@ -151,7 +172,7 @@ services:
   # pgautoupgrade starts as root to perform data-directory upgrade operations
   # before handing off to Postgres. cap_drop: ALL would break that process.
   gatus-db-upgrade:
-    image: docker.io/pgautoupgrade/pgautoupgrade:18.4-alpine@sha256:9fdd8f8da95a5c4ca041290bfe966cd22ccd66f9f3bece17a0d37bd3b7e0a260
+    image: docker.io/pgautoupgrade/pgautoupgrade:18.6-alpine@sha256:722599f0fe6483f2a97e765066e23122a780b4ea221287edfaaf67268af6757a
     container_name: gatus-db-upgrade
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -252,10 +273,15 @@ services:
       - --docker-default-protocol=https
       - --docker-default-group=Docker
     depends_on:
+      gatus-init:
+        condition: service_completed_successfully
       gatus-docker-proxy:
         condition: service_healthy
     env_file:
       - path: ../shared/env/tz.env
+    # Set explicitly: older builds run as root and newer ones as 65532, but
+    # ./data/sidecar-config is a bind mount, so gatus-init hands it to 3103.
+    user: "3103:3103" # svc-app-gatus
     environment:
       - DOCKER_HOST=tcp://gatus-docker-proxy:2375
     deploy:
@@ -285,7 +311,7 @@ services:
   # See: https://github.com/linuxserver/docker-socket-proxy
   # cap_drop: ALL is therefore omitted.
   gatus-docker-proxy:
-    image: docker.io/linuxserver/socket-proxy:version-3.4.6-r0@sha256:8c059dcb7f496212967dcf1d4136f727f2a23eea4da881945c12b1414aafdf4c
+    image: docker.io/linuxserver/socket-proxy:version-3.4.9-r0@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
     container_name: gatus-docker-proxy
     env_file:
       - path: ../shared/env/tz.env
@@ -326,6 +352,7 @@ services:
 networks:
   gatus-frontend:
     name: gatus-frontend
+    enable_ipv6: false
     driver: bridge
     ipam:
       # ip_range restricts Docker's dynamic IPAM to .0/30 (usable .2-.3) so the
@@ -338,5 +365,13 @@ networks:
           ip_range: 172.30.100.0/30
   gatus-backend:
     name: gatus-backend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+  # vmagent's scrape path to Gatus's /metrics. Only gatus and vmagent join it,
+  # so vmagent cannot reach the database or the socket proxy on gatus-backend.
+  gatus-metrics:
+    name: gatus-metrics
+    enable_ipv6: false
     driver: bridge
     internal: true

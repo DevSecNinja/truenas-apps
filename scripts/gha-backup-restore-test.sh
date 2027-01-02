@@ -36,7 +36,7 @@
 # the test exercises the exact same backup toolchain used in production.
 #
 # Required host tools: docker, gpg, zstd, sqlite3, openssl, sha1sum, stat
-# (openssl, sha1sum, and stat/coreutils ship by default on the ubuntu-24.04
+# (openssl, sha1sum, and stat/coreutils ship by default on the Ubuntu
 # GitHub Actions runner used by .github/workflows/backup-restore-test.yml)
 #
 # Exit codes:
@@ -47,7 +47,7 @@ set -euo pipefail
 
 # --- Image references (kept in sync with services/*/compose.yaml) ----------------
 # renovate: datasource=docker depName=docker.io/library/postgres
-POSTGRES_IMAGE="docker.io/library/postgres:18.3-alpine@sha256:4da1a4828be12604092fa55311276f08f9224a74a62dcb4708bd7439e2a03911"
+POSTGRES_IMAGE="docker.io/library/postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
 # UniFi Network supports MongoDB from 3.6 up to, but not including, 8.1 (see
 # services/unifi/README.md), and renovate.json5 caps this image below 8.1.
 # Deliberately not in sync with services/unifi/compose.yaml: production stays
@@ -572,7 +572,7 @@ SQL
     fi
 
     log_info "Inspecting container logs for the completion marker..."
-    docker logs "${SQLITE_BACKUP}" 2>&1 | grep -qE 'Backup [0-9]+ routines finish time.*exit code 0' ||
+    grep -qE 'Backup [0-9]+ routines finish time.*exit code 0' < <(docker logs "${SQLITE_BACKUP}" 2>&1) ||
         die "db-backup completion marker not found in container logs"
 
     docker rm "${SQLITE_BACKUP}" >/dev/null 2>&1 || true

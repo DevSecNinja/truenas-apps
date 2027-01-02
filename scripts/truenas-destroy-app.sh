@@ -24,7 +24,7 @@ DESTROY_WAIT_TIMEOUT="${DESTROY_WAIT_TIMEOUT:-900}"
 BACKUP_MAX_AGE_MINUTES=2880
 
 # Apps whose removal would break the whole environment.
-PROTECTED_APPS=(traefik adguard alloy gatus pocket-id _bootstrap shared)
+PROTECTED_APPS=(traefik adguard gatus pocket-id _bootstrap shared)
 
 DRY_RUN=0
 PURGE=0
@@ -574,12 +574,12 @@ item_containers() {
 }
 
 item_snapshot() {
-    host_query zfs snapshot \
+    if ! host_query zfs snapshot \
         -o "org.truenas-apps:destroy-app=${APP}" \
-        -o "org.truenas-apps:destroy-mode=${MODE}" "${SNAPSHOT}" || {
+        -o "org.truenas-apps:destroy-mode=${MODE}" "${SNAPSHOT}"; then
         log_error "Snapshot ${SNAPSHOT} failed; nothing was wiped"
         return 1
-    }
+    fi
     log_hint "Snapshot kept. Remove it later with: sudo zfs destroy ${SNAPSHOT}"
 }
 
