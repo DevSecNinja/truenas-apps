@@ -2385,6 +2385,11 @@ still returns 404 for `/api/mcp`. The
 [AirTrail MCP server documentation](services/airtrail.md#mcp-server) covers
 the scopes, data exposure, client setup and validation.
 
+### Outline MCP Router
+
+The header-gated `outline-mcp-rtr` route for Copilot app agents is documented in
+[Outline: MCP Server](services/outline.md#mcp-server).
+
 ### Edge-Validated Bearer Tokens (jwt-gate)
 
 Machine clients that cannot pass Forward Auth, such as the GitHub Copilot app's

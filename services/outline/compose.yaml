@@ -124,6 +124,26 @@ services:
       ## HTTP Services
       - "traefik.http.routers.outline-rtr.service=outline-svc"
       - "traefik.http.services.outline-svc.loadbalancer.server.port=3000"
+      ## MCP for Copilot app agents, which cannot pass Forward Auth (README
+      ## "MCP Server"). Outer gate: header secret on the exact MCP path,
+      ## LAN/VPN only; the HeaderRegexp guard never matches if the secret is
+      ## missing at deploy (empty Header value). Inner gate: Outline checks
+      ## the API key in Authorization, which passes through untouched. Any
+      ## other request falls through to outline-rtr (Forward Auth).
+      - >-
+        traefik.http.routers.outline-mcp-rtr.rule=Host(`docs.${DOMAINNAME}`) &&
+        Path(`/mcp`) &&
+        Header(`X-Outline-Mcp-Token`, `${OUTLINE_MCP_PROXY_TOKEN}`) &&
+        HeaderRegexp(`X-Outline-Mcp-Token`, `^[0-9a-f]{128}$`) &&
+        (Method(`POST`) || Method(`GET`))
+      - "traefik.http.routers.outline-mcp-rtr.entrypoints=https"
+      - "traefik.http.routers.outline-mcp-rtr.priority=110"
+      - "traefik.http.routers.outline-mcp-rtr.middlewares=chain-no-auth-mobile@file,outline-mcp-strip"
+      - "traefik.http.routers.outline-mcp-rtr.service=outline-svc"
+      - "traefik.http.routers.outline-mcp-rtr.observability.accesslogs=true"
+      - "traefik.http.routers.outline-mcp-rtr.observability.metrics=true"
+      ## Remove the header secret before forwarding to Outline.
+      - "traefik.http.middlewares.outline-mcp-strip.headers.customrequestheaders.X-Outline-Mcp-Token="
       ## Monitoring (Gatus — no auth, internal entrypoint only)
       - "traefik.http.routers.outline-monitor.rule=Host(`docs.${DOMAINNAME}`) && Path(`/_health`) && Method(`GET`)"
       - "traefik.http.routers.outline-monitor.entrypoints=monitoring"

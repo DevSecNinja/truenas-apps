@@ -1,0 +1,4 @@
+mcp.bats checks the Outline MCP router labels and that the owner-generated
+header secret is SOPS-encrypted. It has no pre-commit hook: only CI runs it,
+so the route can be committed before the owner generates the secret, and CI
+blocks the merge until the secret exists.
