@@ -29,6 +29,8 @@ tests/
 ├── image-security/            # Exposure derivation, risk report and exception-statement checks
 │   └── fixtures/              # Fixture repository, Trivy JSON and KEV/EPSS feed responses
 ├── repo/                      # Offline Git index guards for symlinks, paths and stage_fixed hooks
+├── socket-proxy/
+│   └── e2e/                   # Each Docker socket proxy's allowed and denied endpoints, real socket (6 tests)
 ├── sops-secrets/
 │   ├── helpers/               # Shared fixtures and command mocks
 │   ├── unit/                  # Mocked secret-generation tests (21 tests)

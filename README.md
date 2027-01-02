@@ -24,7 +24,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 - 🚀 **GitOps without Kubernetes** — Git-driven, automated deployments without the operational overhead of running a Kubernetes cluster — compose definitions stay in git, not buried in the TrueNAS UI.
 - 🔐 **Secrets & automated updates** — SOPS + Age encrypts secrets at rest; Renovate automatically opens PRs for new image digests, keeping maintenance low.
 - 💾 **TrueNAS-native storage** — Containers bind-mount ZFS datasets directly — no NFS in the data path, avoiding latency and corruption risks for stateful apps like databases. Each app gets its own dataset for independent snapshots and rollback.
-- 🛡️ **3-2-1 backups** — ZFS snapshots, cross-pool replication, and encrypted off-site sync to Azure Blob Storage. See [docs/BACKUP.md](docs/BACKUP.md) for the full strategy.
+- 🛡️ **3-2-1 backups** — ZFS snapshots, cross-pool replication, and encrypted off-site sync to Azure Blob Storage. See [docs/BACKUP.md](docs/BACKUP.md) for the full strategy and [docs/STORAGE.md](docs/STORAGE.md) for keeping pool space under control.
 - 🖥️ **Managed platform** — TrueNAS maintains the host OS and provides built-in container views, removing the need to manage the underlying system or add extra monitoring tooling.
 - 🔧 **Flexibility** — Standard Docker Compose means the setup works with tools like Portainer or Dockge without significant rework.
 
@@ -61,7 +61,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Plex](https://www.plex.tv/)                                                                  | Media server with hardware transcoding                                                                                |
 | [Pocket ID](services/pocket-id/README.md)                                                     | Passkey OIDC provider alongside Entra for Forward Auth and native app sign-in                                         |
 | [SQLite Web](https://github.com/coleifer/sqlite-web)                                          | SQLite database browser for Home Assistant                                                                            |
-| [Sure](https://github.com/we-promise/sure)                                                    | Self-hosted personal finance and budgeting                                                                            |
+| [Sure](services/sure/README.md)                                                               | Self-hosted personal finance and budgeting                                                                            |
 | [Traefik](https://traefik.io/)                                                                | Reverse proxy with automatic SSL via Cloudflare DNS                                                                   |
 | [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth)                  | SSO authentication via Microsoft Entra ID or Pocket ID                                                                |
 | [TREK](services/trek/README.md)                                                               | Collaborative travel planner with native Pocket ID OIDC                                                               |

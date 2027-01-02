@@ -32,12 +32,12 @@ The vm-pool's lack of hardware redundancy makes cross-pool replication and off-s
 
 | Metric | Target | Rationale |
 | - | - | - |
-| **RPO** (Recovery Point Objective) | **24 hours** | Daily backups are sufficient for a home lab. Hourly snapshots on vm-pool provide finer granularity for local rollback. |
+| **RPO** (Recovery Point Objective) | **1 hour** local, **24 hours** off-site | Replication to archive-pool runs after every hourly vm-pool snapshot, which covers the single, non-redundant SSD. Daily off-site backups are sufficient for a home lab. |
 | **RTO** (Recovery Time Objective) | **≤ 1 week** | DNS runs also on a separate Azure VM (svlazext), so core network services survive a NAS failure. Full app stack rebuild can be done over several days without urgency. |
 
 **What these targets mean in practice:**
 
-- A vm-pool SSD failure loses at most 24 hours of data (last replication to archive-pool).
+- A vm-pool SSD failure loses at most 1 hour of data (last replication to archive-pool).
 - A total site loss (fire/theft) loses at most 24 hours of data across all categories (app data, private photos, and media).
 - Full rebuild from Azure Blob takes up to a week due to download bandwidth and the manual TrueNAS setup steps in [Disaster Recovery](DISASTER-RECOVERY.md).
 
@@ -61,7 +61,7 @@ flowchart LR
 
     VM -- "Hourly\nsnapshots" --> VM
     ARC -- "Daily\nsnapshots" --> ARC
-    VM -- "Daily 03:00\nZFS replication" --> ARC
+    VM -- "Hourly\nZFS replication" --> ARC
     VM -- "Daily 04:00\nCloud Sync" --> B1
     ARC -- "Daily 05:00\nCloud Sync" --> B2
     ARC -- "Daily 06:00\nCloud Sync" --> B3
@@ -112,7 +112,7 @@ Create these tasks in TrueNAS → Data Protection → Periodic Snapshot Tasks. U
 
 When multiple tasks fire at the same minute (e.g. daily + weekly both at midnight Sunday), TrueNAS creates one snapshot and assigns it the longest lifetime — no duplicates.
 
-**vm-pool** — 4 tasks, Recursive: Yes, Exclude: _(none)_
+**vm-pool** — 4 tasks, Recursive: Yes, Exclude: `vm-pool/ix-apps/docker` (re-pullable Docker images and layers; see [Snapshot Exclusions for Docker Data](STORAGE.md#snapshot-exclusions-for-docker-data))
 
 | # | Schedule | Lifetime | Effective retention | Expected "Frequency" in TrueNAS UI |
 | - | - | - | - | - |
@@ -416,10 +416,12 @@ Replication copies vm-pool snapshots to the mirrored archive-pool, providing har
     | Allow Compressed WRITE Records | Yes — sends blocks pre-compressed, faster and lower CPU |
     | Source | `vm-pool` |
     | Recursive | Yes |
+    | Exclude Child Datasets | `vm-pool/ix-apps/docker`. It must match the vm-pool snapshot tasks' Exclude, or TrueNAS refuses to save the task |
     | Include Dataset Properties | Yes — replicates compression, atime, etc. |
+    | Properties Exclude | `refreservation`, so replica zvols stay thin instead of reserving their full size on archive-pool; see [Replica zvols Without Reservations](STORAGE.md#replica-zvols-without-reservations) |
     | Full Filesystem Replication | No |
     | Periodic Snapshot Tasks | Select all 4 vm-pool snapshot tasks |
-    | Only Replicate Snapshots Matching Schedule | No — replicates all snapshots from all 4 tasks (hourly, daily, weekly, monthly); enabling this would skip all but the 03:00 daily snapshots |
+    | Only Replicate Snapshots Matching Schedule | No — replicates all snapshots from all 4 tasks (hourly, daily, weekly, monthly). The option only applies to a custom replication schedule, where it skips every snapshot that doesn't match that schedule |
     | Save Pending Snapshots | No |
     | Destination | `archive-pool/replication/vm-pool` (created automatically on first run) |
     | Destination Dataset Read-only | REQUIRE — prevents accidental writes to the replica |
@@ -427,11 +429,29 @@ Replication copies vm-pool snapshots to the mirrored archive-pool, providing har
     | Replication from scratch | No |
     | Snapshot Retention Policy | Same as Source — replica prunes in sync with source task lifetimes |
     | Run Automatically | Yes |
-    | Schedule | Daily at 03:00 |
+    | Schedule | None. With Periodic Snapshot Tasks selected, TrueNAS hides the Schedule field and starts the task after every linked snapshot task, so it runs **hourly**, right after the hourly vm-pool snapshot ([TrueNAS docs](https://www.truenas.com/docs/scale/25.04/scaletutorials/dataprotection/replication/advancedreplication/)) |
+
+    Hourly replication gives a **1-hour local RPO** for an SSD failure. The incrementals are small and finish in seconds. It also keeps the archive-pool disks spinning; see [archive-pool Disk Power Settings](#archive-pool-disk-power-settings).
 
     Replication is strictly one-way: vm-pool → archive-pool/replication/vm-pool. The archive-pool snapshot tasks snapshot archive-pool's own datasets (private, content) independently — none of that flows through this task.
 
 3. Run the task manually once to complete the initial full replication (this may take a while on first run). Subsequent runs are incremental (only changed blocks).
+
+### archive-pool Disk Power Settings
+
+Set these in TrueNAS → Storage → Disks → expand the disk → **Edit**, for both archive-pool HDDs (`sdb` and `sdc`):
+
+| Setting | Value |
+| - | - |
+| HDD Standby | **Always On** |
+| Advanced Power Management | **Level 128** |
+
+The [replication spike (#1928)](https://github.com/DevSecNinja/truenas-apps/issues/1928) showed that letting these disks sleep isn't worth it:
+
+- **They never slept at a 60-minute standby.** Hourly replication resets the standby timer. In 4.5 days of diskstats, the longest idle gap was 59 minutes.
+- **Replicating less often would gain little.** Nightly snapshots, Cloud Sync and Immich jobs also wake the disks, so even daily replication allows only about 8 to 10 hours of sleep a day. That saves about 21 to 25 kWh a year for both disks, roughly €6 to €8, in exchange for a 6- to 24-hour local RPO, about 2,800 extra spin-ups a year on an ageing mirror, and a pause of several seconds on the first Immich or Plex access.
+
+Keep APM at 128: levels 1 to 127 let the drive spin itself down. APM 128 doesn't necessarily stop the heads from parking in the drive's own idle states, so watch `Load_Cycle_Count` (SMART attribute 193) and `Start_Stop_Count` (4) for wear.
 
 ### Restore from Replica
 
@@ -440,7 +460,8 @@ If vm-pool fails:
 1. Replace the failed SSD and create a new `vm-pool` pool
 2. Create the `vm-pool/apps` dataset (with encryption — see [Disaster Recovery § Step 1](DISASTER-RECOVERY.md#step-1-create-zfs-datasets))
 3. Create a one-time Replication Task in reverse: `archive-pool/replication/vm-pool` → `vm-pool`
-4. Continue with [Disaster Recovery § Step 2](DISASTER-RECOVERY.md#step-2-create-users-and-groups) onward
+4. After the reverse replication finishes, make each restored VM zvol thick again, because the replicas carry no reservation: `sudo zfs set refreservation=auto vm-pool/PATH/TO/ZVOL`. See [Replica zvols Without Reservations](STORAGE.md#replica-zvols-without-reservations).
+5. Continue with [Disaster Recovery § Step 2](DISASTER-RECOVERY.md#step-2-create-users-and-groups) onward
 
 ---
 
@@ -969,8 +990,8 @@ backup; file sync and raw snapshots alone are not that backup.
     retention is hourly for 1 day, daily/weekly for 1 month, and monthly for
     3 months, shared by all homes.
 2. Check the actual recursive replication source, selected snapshots,
-    exclusions, destination, and successful runs. The documented daily
-    **03:00** task targets `archive-pool/replication/vm-pool`; verify the
+    exclusions, destination, and successful runs. The documented **hourly**
+    task targets `archive-pool/replication/vm-pool`; verify the
     `archive-pool/replication/vm-pool/homes` dataset and its snapshots contain
     all users' ordinary directories.
     Protect destination permissions and retain the read-only replication
@@ -2477,7 +2498,7 @@ layers" claim, because coverage genuinely differs by pool and sub-path:
 
 | Coverage label | What it means |
 | - | - |
-| **vm-pool 3-layer** | The service's data lives under `services/<app>/` on `vm-pool`. Covered by [Layer 1](#layer-1-zfs-periodic-snapshots) (hourly/daily/weekly/monthly snapshots), [Layer 2](#layer-2-local-cross-pool-replication) (daily replication to `archive-pool`), and [Layer 3](#layer-3-off-site-azure-blob-cloud-sync) Task A (`vm-pool` → Azure, daily — excludes only `iso/` and `.zfs/`). |
+| **vm-pool 3-layer** | The service's data lives under `services/<app>/` on `vm-pool`. Covered by [Layer 1](#layer-1-zfs-periodic-snapshots) (hourly/daily/weekly/monthly snapshots), [Layer 2](#layer-2-local-cross-pool-replication) (hourly replication to `archive-pool`), and [Layer 3](#layer-3-off-site-azure-blob-cloud-sync) Task A (`vm-pool` → Azure, daily — excludes only `iso/` and `.zfs/`). |
 | **archive-pool (private)** | Path is under `archive-pool/private/`. Covered by the archive-pool snapshot tasks (daily/weekly/monthly — **no hourly**), the archive-pool mirror's own hardware redundancy (substitutes for cross-pool replication), and Cloud Sync **Task B** (`archive-private`, daily). |
 | **archive-pool (media)** | Path is under `archive-pool/content/media/`. Same snapshot/mirror coverage as above, plus Cloud Sync **Task C** (`archive-media`, daily; tiers to Cold after 7 days). |
 | **archive-pool (downloads — no off-site)** | Path is under `archive-pool/content/downloads/`. Covered **only** by local archive-pool snapshots — this sub-path is explicitly excluded from every Cloud Sync task (Task C only covers `media/`; Task D's exclude list names `content/downloads/` directly). There is **no off-site copy**. |
@@ -2732,8 +2753,8 @@ All times are local to the TrueNAS host.
 | 01:00 1st Sat (monthly) | S.M.A.R.T. long test (all disks) | Disk Health |
 | 02:00 1st Sun (monthly) | ZFS scrub (both pools) | Disk Health |
 | Every hour | vm-pool snapshot | ZFS Periodic Snapshot |
+| Every hour, after each vm-pool snapshot | vm-pool → archive-pool replication | ZFS Replication |
 | Every day | archive-pool snapshot | ZFS Periodic Snapshot |
-| 03:00 daily | vm-pool → archive-pool replication | ZFS Replication |
 | 04:00 daily | vm-pool → Azure `vm-pool` | Cloud Sync (encrypted) |
 | 05:00 daily | archive-pool/private → Azure `archive-private` | Cloud Sync (encrypted) |
 | 06:00 daily | archive-pool/content/media → Azure `archive-media` | Cloud Sync (encrypted) |
@@ -2757,7 +2778,8 @@ fresh-PostgreSQL restore validation.
 Run these checks after initial setup and periodically (monthly recommended):
 
 - [ ] Replication task status shows **Success** in TrueNAS → Data Protection
-- [ ] `archive-pool/replication/vm-pool` has recent snapshots: `zfs list -t snapshot -r archive-pool/replication`
+- [ ] `archive-pool/replication/vm-pool` has snapshots from the last hour: `zfs list -t snapshot -r -o name,creation archive-pool/replication/vm-pool | tail`
+- [ ] archive-pool HDDs `sdb` and `sdc` are set to HDD Standby **Always On** and APM **Level 128** ([Disk Power Settings](#archive-pool-disk-power-settings))
 - [ ] All four Cloud Sync tasks show **Success** in TrueNAS → Data Protection
 - [ ] Encrypted blobs are visible in Azure Portal for each container
 - [ ] Blob versioning is active on all containers (account-level setting, verify in Portal → Data Protection)

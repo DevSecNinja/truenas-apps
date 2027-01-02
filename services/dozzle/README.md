@@ -30,7 +30,7 @@ When debugging container issues, tailing logs via `docker logs` on the CLI is sl
 | - | - |
 | `dozzle-init` | One-shot init: with `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets (see [Secrets](#secrets)), then chowns `./data` to `3109:3109` |
 | `dozzle` | Log viewer web UI with Pocket ID OIDC login and read-only MCP server; connects to Docker via socket proxy |
-| `dozzle-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `ALLOW_LOGS=1`, `POST=0`) |
+| `dozzle-docker-proxy` | LinuxServer socket-proxy: read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `SYSTEM=1`, `ALLOW_LOGS=1`, `POST=0`) |
 
 ### Docker Socket Proxy
 
@@ -39,6 +39,8 @@ Dozzle never mounts the Docker socket directly. A dedicated [LinuxServer socket-
 Dozzle streams container logs through `/containers/{id}/logs`. Since socket-proxy 3.4.3 the proxy denies that path unless `ALLOW_LOGS=1` is set, even with `CONTAINERS=1`, so the proxy enables it. The other `ALLOW_*` options stay off.
 
 The proxy also sets `NETWORKS=1`. Dozzle v11.6.0's network panel calls Docker NetworkInspect (`GET /networks/{name}`), and without the flag the proxy answers 403 (seen for `adguard-backend` and `adguard-frontend`). Upstream's minimal socket-proxy example lists only `CONTAINERS`, `INFO` and `EVENTS`. Access stays read-only because `POST=0` blocks every network change.
+
+`SYSTEM=1` allows the read-only `GET /system/df`. Dozzle 11.6 reads volume sizes and reclaimable image space through Docker DiskUsage (`internal/container/docker/client.go` in v11.6.3). Without the flag the proxy answered 403 (seen on 2026-12-27 and 2026-12-28 as `GET /v1.51/system/df?type=image&type=volume&type=build-cache&verbose=1`), which trips the `SocketProxyDenied` alert proposed in #1783. `POST=0` still blocks `POST /system/prune` and every other change.
 
 The proxy logs every request at `info`, so `docker logs dozzle-docker-proxy` and Dozzle show the full stream. Vector ships only its non-2xx and abnormally ended request lines, such as 403 denials, to VictoriaLogs; see [Vector § Pipeline and Filters](vector.md#pipeline-and-filters).
 
@@ -78,7 +80,7 @@ Dozzle signs users in with its native OIDC provider against Pocket ID. Traefik F
 | Logout callback URL | `https://logs.${DOMAINNAME}/login` |
 | Scopes | `openid profile email` (always requested by Dozzle) |
 | Session TTL | `8h` (`DOZZLE_AUTH_TTL`) |
-| Credentials | `DOZZLE_AUTH_OIDC_CLIENT_ID` and `DOZZLE_AUTH_OIDC_CLIENT_SECRET` from `.env` |
+| Credentials | `DOZZLE_AUTH_OIDC_CLIENT_ID` and `DOZZLE_AUTH_OIDC_CLIENT_SECRET`, interpolated from `.env` (see [Container Environment](#container-environment)) |
 
 ### Layers
 
@@ -302,15 +304,15 @@ The ``HeaderRegexp(`X-Dozzle-Mcp-Token`, `^[0-9a-f]{128}$`)`` matcher requires a
 
 The log tools read `/containers/{id}/logs` through `dozzle-docker-proxy`, so they rely on its `ALLOW_LOGS=1` setting (see [Docker Socket Proxy](#docker-socket-proxy)). Without it, `get_container_logs`, `search_container_logs` and the UI log view fail, while `list_containers` and stats still work.
 
-### Startup Warning
+### Container Environment
 
-Dozzle logs this warning at startup:
+Neither `dozzle` nor `dozzle-init` loads `.env`. Each `environment` passes only the values that container uses, by Compose interpolation from `.env`: Dozzle gets `DOZZLE_AUTH_OIDC_CLIENT_ID`, `DOZZLE_AUTH_OIDC_CLIENT_SECRET` and `DOZZLE_MCP_TOKEN`, and `dozzle-init` gets those plus `DOMAINNAME` to validate them. This keeps `DOZZLE_MCP_PROXY_TOKEN` out of every container's environment. Dozzle logs this warning for any `DOZZLE_*` variable it does not know, which it did while the whole `.env` was loaded:
 
 ```text
 "env":"DOZZLE_MCP_PROXY_TOKEN" ... "Unexpected environment variable"
 ```
 
-The `.env` file is loaded into the container, and the variable name has the `DOZZLE_` prefix. The warning is harmless and expected. The `DOZZLE_AUTH_OIDC_*` variables and `DOZZLE_MCP_TOKEN` are real Dozzle settings and do not cause this warning.
+The header secret still reaches Docker, because Compose interpolates it into the `dozzle-mcp-rtr` router label on the `dozzle` container. Anyone who can read container labels can read it, including agents through `list_containers` with `include_labels` (see [Data Exposure](#data-exposure)). `tests/dozzle/mcp.bats` keeps the secret out of both environments.
 
 ### Owner Setup
 
@@ -374,7 +376,7 @@ unset proxy_token
 The result must be 401 from Dozzle, which proves the inner gate. Then check:
 
 1. In the Copilot app, an agent can call `list_containers` and `get_container_logs`.
-2. `sudo docker logs dozzle` shows no errors beyond the [startup warning](#startup-warning).
+2. `sudo docker logs dozzle` shows no errors and no `Unexpected environment variable` warning (see [Container Environment](#container-environment)).
 
 The full check list after the Pocket ID switch is step 5 of [Switchover Order](#switchover-order).
 

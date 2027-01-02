@@ -1,5 +1,5 @@
 # renovate: datasource=github-releases depName=jdx/mise
-min_version = "2026.12.1"
+min_version = "2026.12.2"
 
 [tools]
 age = "1.4.0"
@@ -8,9 +8,9 @@ bats = "1.14.0"
 "pipx:checkov" = "3.4.15"
 # aqua ships pipx for Linux and macOS only. mkdocs-material needs pipx (uvx = false)
 # to expose mkdocs; the other pipx: tools install with uvx on Windows.
-"pipx:mkdocs-material" = { version = "9.8.2", uvx = "false", pipx_args = "--include-deps", os = ["linux", "macos"] }
+"pipx:mkdocs-material" = { version = "9.8.3", uvx = "false", pipx_args = "--include-deps", os = ["linux", "macos"] }
 "pipx:yamllint" = "1.38.0"
-"pipx" = { version = "1.21.5", os = ["linux", "macos"] }
+"pipx" = { version = "1.21.8", os = ["linux", "macos"] }
 actionlint = "1.7.12"
 cocogitto = "7.0.0"
 # crane (scripts/gha-image-age-check.sh); mise has no short name Renovate tracks.
@@ -21,7 +21,7 @@ dotenv-linter = "4.0.0"
 dprint = "0.67.1"
 gitleaks = "8.30.1"
 lefthook = "2.3.3"
-node = "26.15.0"
+node = "26.15.1"
 shellcheck = "0.12.0"
 shfmt = "3.15.0"
 sops = "3.13.3"

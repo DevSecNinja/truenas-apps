@@ -156,7 +156,7 @@ The proxies are deliberately per-service and not shared, so each allowlist stays
 
 #### Adding an Allowed Host
 
-1. Add the host to the `allowed_domains` ACL in `config/squid/server.conf` or `config/squid/ml.conf`
+1. Add the host to the `allowed_domains` ACL in `config/squid/server.conf` or `config/squid/ml.conf`, after the `-n` flag. `-n` makes Squid match only the requested hostname, so an IP-literal request can't pass through a reverse-DNS (PTR) name that claims an allowed host; `tests/repo/squid.bats` fails without it
 2. Update the expected `allowed_domains` line in `tests/immich/egress-policy.bats`
 3. Run the static checks with `task test:file -- tests/immich/egress-policy.bats`
 4. Deploy Immich; the config hash change recreates the affected proxy
@@ -210,7 +210,7 @@ Immich v3.0.0 added library integrity checks (see [System Integrity](https://doc
 - **`untrackedFiles`**: files on disk that Immich does not track
 - **`checksumFiles`**: originals whose checksum no longer matches the one stored in the database. Each run stops after one hour (`timeLimit: 3600000`) and the next night continues, so the whole library (`percentageLimit: 1`) is covered over successive nights
 
-All three are enabled and run at `0 04 * * *` with `job.integrityCheck.concurrency: 1`. The schedule moves Immich's 03:00 default to 04:00 so the archive-pool reads start after the 03:00 daily ZFS replication.
+All three are enabled and run at `0 04 * * *` with `job.integrityCheck.concurrency: 1`. The schedule moves Immich's 03:00 default to 04:00. The vm-pool to archive-pool replication runs hourly and its incrementals take seconds, so the checks don't need to avoid it.
 
 Results appear in the integrity report under **Administration → Maintenance**. Immich does not send alerts for them, so review the report:
 

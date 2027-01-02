@@ -60,7 +60,7 @@ The setup follows
 | [Plex](https://www.plex.tv/) | Media server with hardware transcoding |
 | [Pocket ID](services/pocket-id.md) | Passkey OIDC provider alongside Entra for Forward Auth and native app sign-in |
 | [SQLite Web](https://github.com/coleifer/sqlite-web) | SQLite database browser for Home Assistant |
-| [Sure](https://github.com/we-promise/sure) | Self-hosted personal finance and budgeting |
+| [Sure](services/sure.md) | Self-hosted personal finance and budgeting |
 | [Traefik](https://traefik.io/) | Reverse proxy with automatic SSL via Cloudflare DNS |
 | [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth) | SSO authentication via Microsoft Entra ID or Pocket ID |
 | [TREK](services/trek.md) | Collaborative travel planner with native Pocket ID OIDC |
@@ -212,9 +212,11 @@ existing ownership and the [reserved accounts/groups](INFRASTRUCTURE.md#retained
 | [Architecture](ARCHITECTURE.md) | Compose patterns, container security, networking |
 | [Infrastructure](INFRASTRUCTURE.md) | UID/GID allocation, storage, multi-server deployment |
 | [Contributing](CONTRIBUTING.md) | Renovate, commit conventions, release process |
+| [1Password Mirror](1PASSWORD-MIRROR.md) | Copying 1Password into Bitwarden Lite over CXP, with field limits and troubleshooting |
 | [Database Upgrades](DATABASE-UPGRADES.md) | PostgreSQL major version upgrade procedures |
 | [Disaster Recovery](DISASTER-RECOVERY.md) | Full rebuild procedures for a fresh TrueNAS |
 | [Home Folders](HOME-FOLDERS.md) | Native private SMB folders and persistent SSH homes |
+| [Storage](STORAGE.md) | Pool space runbook: reservations, snapshot exclusions, Time Machine quota, retiring VMs |
 | [Troubleshooting](TROUBLESHOOTING.md) | Docker, DNS, and permissions diagnostics |
 | [Queries](QUERIES.md) | VictoriaLogs and VictoriaMetrics queries by pipeline |
 | [Retired Services](RETIRED-SERVICES.md) | Log of retired services and last active state |

@@ -26,11 +26,11 @@
   // branchConcurrentLimit inherits this cap; the hourly limit is unchanged.
   prConcurrentLimit: 20,
   // First-seen release dates for registries without them, from
-  // DevSecNinja/image-release-ledger (data branch), in the custom datasource's
+  // DevSecNinja/release-ledger (data branch), in the custom datasource's
   // own format: {"releases": [{"version", "releaseTimestamp", "digest"}]}.
   customDatasources: {
     "first-seen": {
-      defaultRegistryUrlTemplate: "https://raw.githubusercontent.com/DevSecNinja/image-release-ledger/data/images/{{packageName}}.json",
+      defaultRegistryUrlTemplate: "https://raw.githubusercontent.com/DevSecNinja/release-ledger/data/images/{{packageName}}.json",
     },
   },
   customManagers: [
@@ -131,6 +131,24 @@
       matchUpdateTypes: ["major", "minor", "patch"],
       automerge: false,
       groupName: null,
+    },
+    {
+      // A PostgreSQL major can't read the previous major's data directory, so
+      // each app needs a one-way migration, and the v4 db-backup sidecars'
+      // pg_dump 18 refuses a 19 server. PostgreSQL 19 is postponed to about
+      // January 2028 (#1955). Majors wait on the Dependency Dashboard instead
+      // of opening a PR; minor, patch and digest updates are unchanged.
+      // pgautoupgrade is held too: on its own, a newer major would upgrade the
+      // data directory past what the postgres image can start. Matches every
+      // compose file and the annotated backup-test scripts.
+      description: "Hold PostgreSQL and pgautoupgrade major updates for Dependency Dashboard approval (#1955)",
+      matchDatasources: ["docker"],
+      matchPackageNames: [
+        "docker.io/library/postgres",
+        "docker.io/pgautoupgrade/pgautoupgrade",
+      ],
+      matchUpdateTypes: ["major"],
+      dependencyDashboardApproval: true,
     },
     {
       // The shared config disables digest-only updates to reduce PR noise and
@@ -378,11 +396,15 @@
       // Each new AirTrail digest must re-pass the image gate before merging:
       // the owner-accepted .trivyignore.yaml entries are pinned to the
       // current package versions (services/airtrail/README.md, Adoption Status).
+      // Ungrouped, each branch holds a single image, so undo the shared
+      // postgres group's minimumGroupSize 2, or AirTrail's postgres updates
+      // never get a branch (#1959).
       description: "Require exact-artifact review for every AirTrail image update",
       matchDatasources: ["docker"],
       matchFileNames: ["services/airtrail/compose.yaml"],
       automerge: false,
       groupName: null,
+      minimumGroupSize: 1,
     },
     {
       // Each new Sure digest must re-pass the image gate before merging:

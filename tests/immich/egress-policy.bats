@@ -76,9 +76,9 @@ setup() {
     [ "${output}" = "${expected}" ]
   done
   run grep '^acl allowed_domains ' "${SQUID_DIR}/server.conf"
-  [ "${output}" = "acl allowed_domains dstdomain login.microsoftonline.com graph.microsoft.com" ]
+  [ "${output}" = "acl allowed_domains dstdomain -n login.microsoftonline.com graph.microsoft.com" ]
   run grep '^acl allowed_domains ' "${SQUID_DIR}/ml.conf"
-  [ "${output}" = "acl allowed_domains dstdomain huggingface.co .hf.co .modelscope.cn" ]
+  [ "${output}" = "acl allowed_domains dstdomain -n huggingface.co .hf.co .modelscope.cn" ]
 }
 
 @test "the server version check stays disabled without general egress" {

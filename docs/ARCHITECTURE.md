@@ -75,7 +75,7 @@ Source references: Compose v2.39.4 [`getRestartPolicy`](https://github.com/docke
 - `cap_drop: ALL` on every container — this is a hard security requirement. If a container needs a specific capability, declare `cap_add` with only the minimum required capability and add a comment on the container in the compose file explaining why the exception is necessary
 - Memory limits with env-var overrides for per-environment tuning
 - `pids_limit` on every container to prevent fork-bomb DoS
-- Health checks are mandatory — `dccd.sh` uses `docker compose up --wait`
+- Health checks are mandatory — `dccd.sh` uses `docker compose up --wait`; CI checks the healthcheck's program exists in a changed image ([Healthcheck Programs in Changed Images](#healthcheck-programs-in-changed-images))
 - Volumes mounted `:ro` wherever the container only reads
 - **`./config` volumes must always be mounted `:ro`** — config files are git-tracked and must never be modified by a container at runtime. If a service needs to write config at runtime, copy the file from `./config` to `./data` in an init container and mount the `./data` copy read-write (see the gatus pattern). Any exception requires explicit approval and a comment in the compose file explaining why
 
@@ -372,12 +372,21 @@ Checks that enforce the statements:
     `risk`. `exposure` must be a tier, `rating` and `risk` must be `low`,
     `medium` or `high`, and `exploitation` must mention KEV and EPSS with a
     `(YYYY-MM-DD)` date. Every entry is scoped by `paths`, `purls` or both
-    (Trivy ANDs them). Entries recorded before these fields, such as the
-    owner-approved AirTrail entries, state Impact and Likelihood in their
-    `statement` text instead; the schema accepts that form, without any of the
-    structured fields, until the entry is renewed. Lefthook
-    (`validate-trivyignore-schema`) and the lint workflow job "validate
-    servers.yaml" run the check.
+    (Trivy ANDs them). Trivy matches `paths` against the package path and the
+    result target. An OS package's target is `<image ref> (<distro>)`. An
+    OS-package entry copies that exact target, including its `@sha256` digest,
+    from the digest-pinned scan into `paths` alongside its `purls`, so it
+    covers only the approved build. Without `paths`, its purls match the same
+    package versions in every other image. A tag-only target does not match the
+    digest-pinned scans, so it suppresses nothing; in a scan by tag it would
+    also match any rebuild published under that tag.
+    Language packages share a target such as `Node.js`, so their entries match
+    every image with the same in-image path and version. Entries recorded
+    before these fields, such as the owner-approved AirTrail entries, state
+    Impact and Likelihood in their `statement` text instead; the schema
+    accepts that form, without any of the structured fields, until the entry
+    is renewed. Lefthook (`validate-trivyignore-schema`) and the lint workflow
+    job "validate servers.yaml" run the check.
 - **Service READMEs.** `scripts/check-exception-statements.sh` checks every
     `text` block in `services/*/README.md` with a `Status:` and an `Image:` line
     whose status starts with `PROPOSED`, and every approved block that uses any
@@ -422,7 +431,7 @@ A VEX (Vulnerability Exploitability eXchange) statement is a vendor's machine-re
 
 - **Scope.** Only `dhi.io` images get VEX. The script writes a temporary Trivy VEX repository config listing only the [DHI advisories repository](https://github.com/docker-hardened-images/advisories) and downloads it once per run with `trivy vex repo download` into the Trivy cache (`$TRIVY_CACHE_DIR`, default `~/.cache/trivy`). Non-DHI images are scanned exactly as before, because the repository also carries broad package-level statements, some with a versionless product ID, that would suppress findings in images that are not DHI. The download goes through the GitHub contents API, which rate-limits anonymous requests from shared runner IPs, so the workflow passes the job's `github.token` as `DHI_VEX_GITHUB_TOKEN`. The script unsets that variable and exports its value as `GITHUB_TOKEN` only in a subshell around `trivy vex repo download`; the image scans and other tools in the step never receive it.
 - **Image-level document.** Each `dhi.io` scan passes `--vex repo --skip-vex-repo-update` plus the image's own VEX document as a local file, located through the repository's `index.json`. Trivy identifies the image as `pkg:oci/<name>?repository_url=dhi.io/<name>`, while the DHI index keys it as `repository_url=dhi.io`, so `--vex repo` alone misses image-level statements that have no package-level entry. An image without an image-level document logs a warning and still gets the repository statements.
-- **Fail closed.** If the download fails or the index is missing, the `dhi.io` images count as failed scans. The script exits non-zero without writing the merged SARIF, no code scanning alert closes on a partial or unfiltered scan, and the scheduled run pages Grafana IRM as for any other scan failure. Every Trivy image scan (the gate scan, the `dhi.io` suppressed-findings scan and the risk report scan) retries a registry rate limit (`TOOMANYREQUESTS`, case-insensitive, or `429 Too Many Requests` in stderr) up to `TRIVY_RATE_LIMIT_RETRIES` times (default 3), waiting `TRIVY_RATE_LIMIT_BACKOFF` seconds (default 30) and doubling the wait each time. Any other error, or a rate limit that outlasts the retries, still fails the scan.
+- **Fail closed.** If the download fails or the index is missing, the `dhi.io` images count as failed scans. The script exits non-zero without writing the merged SARIF, no code scanning alert closes on a partial or unfiltered scan, and the scheduled run fails, so GitHub's failed-run notification reaches the owner as for any other scan failure. Every Trivy image scan (the gate scan, the `dhi.io` suppressed-findings scan and the risk report scan) retries a registry rate limit (`TOOMANYREQUESTS`, case-insensitive, or `429 Too Many Requests` in stderr) up to `TRIVY_RATE_LIMIT_RETRIES` times (default 3), waiting `TRIVY_RATE_LIMIT_BACKOFF` seconds (default 30) and doubling the wait each time. Any other error, or a rate limit that outlasts the retries, still fails the scan.
 - **Application binaries.** DHI installs each application from its own `.deb` packages, for example the Go binary `/usr/bin/traefik` in `dhi.io/traefik`. In its default `precise` detection mode, Trivy drops every language package found in a file that an OS package installed, so a single scan reports only `os-pkgs/debian` and never the application binary. Every `dhi.io` scan therefore runs in two passes through the script's `scan_image` helper: `--pkg-types os` in precise mode, then `--pkg-types library --detection-priority comprehensive`, which keeps those files and matches the binary's modules against upstream advisories such as the Go vulnerability database and GitHub advisories. Each pass retries a registry rate limit on its own. Both passes use the same `.trivyignore.yaml` and VEX arguments, and their results merge into the image's single SARIF or JSON file. A failure in either pass counts as a failed scan, with the fail-closed result above. The gate thresholds do not change, so DHI binaries get the coverage upstream images already have, without a HIGH gate.
 
 DHI `not_affected` statements are Docker's assessment, not this repository's. For each `dhi.io` image the script repeats both scan passes as JSON with `--show-suppressed` (SARIF would turn suppressed findings into alerts) and appends a **Suppressed image findings** table to the job summary of the "Trivy image vulnerability scan" job: image, package, installed version, vulnerability, severity, status, statement (the VEX justification) and source (VEX repository, VEX file or `.trivyignore.yaml`). The table only covers findings the scan would otherwise report (CRITICAL and fixable). Reviewing it is how to catch a statement you disagree with. `.trivyignore.yaml` is not the place to undo VEX: report a wrong statement upstream to `docker-hardened-images/advisories` and track it in an issue.
@@ -509,6 +518,17 @@ The port is the listening port in **uppercase hex** (e.g. `12345` decimal → `3
 
 For binary-only images where no in-container probe is possible, set `healthcheck: { disable: true }` with a comment explaining why. `scripts/dccd.sh` (via `compose_up_wait_tolerant`) treats "no healthcheck" as successful once the container reaches `running`, so the deploy still completes. Pair this with external monitoring (Gatus + Traefik logs + the application's self-metrics) for actual liveness signal. The canonical example is `services/vmagent/compose.yaml`.
 
+### Healthcheck Programs in Changed Images
+
+The `healthcheck-binaries` job in `.github/workflows/lint.yml` runs `scripts/gha-healthcheck-binaries.sh` on pull requests only. It first checks whether the PR adds an `image:` line in `services/*/compose.yaml` (`git diff` against the base, `HEAD^1` of the merge commit); if not, it skips installing crane and yq and skips the check. For each service whose image differs from the base branch, it lists the new image's files with `crane export <image> - | tar -t` and fails when a program the healthcheck runs is missing, e.g. `::error::drawio: healthcheck uses wget, which is not in docker.io/jgraph/drawio:33.0.3`. No container is started and nothing from the image is executed. crane and yq are pinned in `.mise.toml`.
+
+The check exists because of #1973: Renovate bumped `jgraph/drawio` to 33.0.3 (#1958), upstream replaced Tomcat with workerd on `debian:trixie-slim`, and the image ships `curl` but no `wget`. The `wget` healthcheck exited 127 and the container went unhealthy after deploy (fixed in #1974).
+
+- `CMD`: checks the first word, either an absolute path or a bare name looked up in the image's `PATH` (from `crane config`) and in `bin`, `sbin`, `usr/bin`, `usr/sbin`, `usr/local/bin` and `usr/local/sbin`; an absolute `/bin` or `/sbin` path also matches its merged-`/usr` location. A Compose `environment: PATH` override is not read.
+- `CMD-SHELL` and the string form: checks `/bin/sh` plus the first word of each command split on `;`, `&&`, `||` and `|` outside quoted strings. Shell builtins (`exit`, `test`, `true`, `echo`, `printf`, `command`, ...) and `VAR=value` prefixes are skipped; an `exec` prefix is looked through.
+
+Limits, reported as warnings rather than failures: a command word containing `$` (such as a Compose `${VAR}` in a `CMD` test), quotes or backticks, or a shell command with a backslash escape, can't be checked statically, and an image crane can't read is reported as not checked (`dhi.io` images need a login, which the job does not do). Only image changes trigger the check, so a PR that changes only a healthcheck is not checked. It checks file presence, not that the probe succeeds; the runtime smoke test in `.github/skills/code-testing/SKILL.md` still covers that. To reproduce locally, run `bash scripts/gha-healthcheck-binaries.sh origin/main` with crane and yq on `PATH` (e.g. via `mise exec --`).
+
 ## Volume Permissions: Init Container Pattern
 
 Named Docker volumes and bind-mounted directories are created as `root:root` by Docker. A container with a hardcoded non-root `user:` and `cap_drop: ALL` has no `CAP_CHOWN` and cannot fix this at runtime — it will fail to write on first deploy.
@@ -584,7 +604,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | dawarich | `dawarich-init` | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999` |
 | dozzle | `dozzle-init` | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data` |
 | frigate | `frigate-init` | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`) |
-| gatus | `gatus-init` | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`) |
+| gatus | `gatus-init` | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`); hands the directory and `gatus-sidecar.yaml` to `3103` for `gatus-sidecar` |
 | home-assistant | `home-assistant-init` | Seeds `./config/configuration.yaml` → `./data/config/` on first deploy (`cp -n`) |
 | homepage | _(removed)_ | None — config is git-tracked and read-only; no init needed |
 | immich | `immich-init` | `/mnt/archive-pool/private/photos/immich` (+ `DAC_OVERRIDE`), `./data/model-cache` |
@@ -1107,6 +1127,49 @@ OpenClaw and Home Assistant share the external `openclaw-home-assistant` interna
     and its containers cannot reach VLAN50 before setting
     `HOME_ASSISTANT_TOKEN`.
 
+### Trusted Proxies and Static Addresses
+
+Behind Traefik, an app sees Traefik as the TCP peer and the real client only in
+`X-Forwarded-For`. An app that trusts that header from any peer lets every
+other container on the network claim any client IP. Pin Traefik's address
+**only** for apps that use the client IP for a security decision: login rate
+limits or lockouts, IP bans, trusted networks, or audit logs. For those apps:
+
+1. Pin the app's Traefik-facing network to a free `/29` from `172.30.100.0/24`
+    (see [Fixed Subnets](#fixed-subnets); check open pull requests too), with
+    `ip_range` set to the lower `/30`. Base + 1 is the bridge gateway, so
+    Docker's dynamic container addresses stay at base + 2 and + 3.
+2. Give Traefik a static `ipv4_address` of base + 6 on that network, outside the
+    dynamic range.
+3. Trust exactly that address in the app. Do not use `true`, a hop count,
+    `172.16.0.0/12` or the whole subnet: each also trusts other peers.
+4. Add a test that checks the app setting, Traefik's `ipv4_address` and the
+    IPAM together, and fails if they drift apart.
+5. On an existing network this is an IPAM change: the pull request states that
+    scheduled DCCD is paused before merge (see
+    [Recreating Networks After a Configuration Change](#recreating-networks-after-a-configuration-change)).
+
+Leave every other app on Docker's dynamic subnet and its default proxy
+settings. A pin costs a `/29` and a network recreation, and it adds nothing when
+the app ignores the client IP. The same static-address pattern also serves the
+`ClientIP` matchers of the [Internal API gateway](#internal-api-gateway)
+consumer networks below.
+
+| App | Network | Subnet | Traefik | Trusted by |
+| - | - | - | - | - |
+| jwt-gate | `jwt-gate-frontend` | `172.30.100.152/29` | `172.30.100.158` | `trusted_proxies` in `services/jwt-gate/config/jwt-gate.json` |
+| OpenClaw | `openclaw-frontend` | `172.30.100.24/29` | `172.30.100.30` | `gateway.trustedProxies` |
+| changedetection.io | `changedetection-frontend` | `172.30.100.8/29` | `172.30.100.14` | `USE_X_SETTINGS_TRUSTED_PROXIES` ([#1924](https://github.com/DevSecNinja/truenas-apps/pull/1924)) |
+| Pocket ID | `pocket-id-frontend` | `172.30.100.248/29` | `172.30.100.254` | `TRUST_PROXY` ([#1933](https://github.com/DevSecNinja/truenas-apps/pull/1933)) |
+| Immich | `immich-ingress` | `172.30.100.240/29` | `172.30.100.246` | `IMMICH_TRUSTED_PROXIES` ([#1934](https://github.com/DevSecNinja/truenas-apps/pull/1934)) |
+| Home Assistant | `home-assistant-frontend` | `172.30.100.232/29` | `172.30.100.238` | Trusted proxies in the UI (Settings > System > Network) ([#1935](https://github.com/DevSecNinja/truenas-apps/pull/1935)) |
+
+The changedetection.io, Pocket ID and Immich rows take effect when their pull
+requests merge and deploy. Home Assistant does not: its pull request leaves the
+YAML block commented out, and the owner must set exactly `172.30.100.238` as the
+trusted proxy in the UI after deployment. Until then, merging and deploying
+alone does not enforce its proxy trust boundary.
+
 ### Internal API gateway
 
 The Internal API gateway lets internal services call allowlisted provider API
@@ -1506,7 +1569,8 @@ container publishes a host port.
 
 **Egress.** AirTrail fetches reference data and lookups on the server side.
 `NODE_USE_ENV_PROXY=1` makes Node's `fetch` honour `HTTP_PROXY`/`HTTPS_PROXY`,
-so those requests leave only through Squid. Its `dstdomain` allowlist is
+so those requests leave only through Squid. Its `dstdomain -n` allowlist
+(requested hostname only, never a reverse-DNS name) is
 `davidmegginson.github.io`, `raw.githubusercontent.com`, `api.github.com`,
 `codeload.github.com`, `api.adsbdb.com` and `aviationweather.gov`; it also
 denies private and special-use addresses and ports other than 80 and 443. The
@@ -1605,7 +1669,9 @@ Operational setup and file-state backup limitations are documented in the
 As defense in depth, `immich-server` and `immich-machine-learning` join only
 internal networks. Each reaches the internet solely through its own Squid
 sidecar, which permits HTTPS `CONNECT` on port 443 to an explicit host
-allowlist and denies private and special-use destinations. The proxies are
+allowlist and denies private and special-use destinations. The allowlist uses
+`dstdomain -n`, so Squid matches only the requested hostname: an IP-literal
+request whose reverse-DNS (PTR) name claims an allowed host is refused. The proxies are
 per-service and deliberately not shared, so each allowlist stays minimal.
 The database, Redis, exporter, backup, and schema check containers remain on
 `immich-backend` only. Traefik also routes TREK's
@@ -1742,7 +1808,8 @@ path-preparation and privilege-drop set.
 
 The standard `karakeep-rtr` web router applies `chain-auth@file`, and Karakeep
 retains its own local user authentication behind that middleware. All
-unspecified web and API requests use this router.
+unspecified web and API requests use this router. Native SSO candidates and
+dated integration blockers are maintained in the [Authentication Register](AUTHENTICATION.md).
 
 The higher-priority `karakeep-mobile-rtr` permits the official mobile app to
 bypass interactive Forward Auth only when the request supplies
@@ -1964,7 +2031,10 @@ exception and dated evidence limits.
 offers Pocket ID as a second login provider on svlnas (see
 [Forward Auth login flow](#forward-auth-login-providers)), and Dozzle,
 AirTrail, Dawarich and TREK sign in with it natively. Entra ID remains a
-provider.
+provider. The
+[Authentication Register](AUTHENTICATION.md#confirmed-target-policy)
+records the confirmed target policy separately from per-app rollout
+authorization.
 
 ### Warehouse Network and Access Model
 
@@ -2139,8 +2209,14 @@ reaches `vmagent-monitor` (``Host(`vmagent.${DOMAINNAME}`) && Path(`/health`) &&
 
 Traefik Forward Auth's `main` portal lists Entra ID and Pocket ID on svlnas. A
 portal with more than one provider shows a provider chooser before login, so
-every app on `chain-auth@file` or a `chain-auth-*` variant offers both. svlazext
-keeps a single provider (Entra ID) and shows no chooser.
+every app on `chain-auth@file` or a `chain-auth-*` variant offers both at the
+outer gate. App-specific role gates and native authentication still apply.
+svlazext keeps a single provider (Entra ID) and shows no chooser.
+
+The [Authentication Register](AUTHENTICATION.md) is the single maintained source
+for per-service/host layers, pinned versions, native Pocket ID candidates,
+combination blockers, in-flight work, and review dates. Its scope is tracked
+configuration, not observed production login or device behavior.
 
 ```mermaid
 flowchart LR
@@ -2162,14 +2238,17 @@ flowchart LR
 
 ### Trusted-Proxy Identity (OpenClaw)
 
-OpenClaw runs `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-Forwarded-User`, which the `main` portal fills from the `email` claim (identical for Entra ID and Pocket ID). The trust boundary has four parts:
+The documented OpenClaw setup uses `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-Forwarded-User`, which the `main` portal fills from the `email` claim (identical for Entra ID and Pocket ID). Runtime configuration was not inspected for the [Authentication Register](AUTHENTICATION.md#split-router-review-notes). The trust boundary has four parts:
 
 - **Source IP:** `openclaw-frontend` has the fixed subnet `172.30.100.24/29` (dynamic range `.24/30`). Traefik's static address on it is `172.30.100.30`, the only entry in `gateway.trustedProxies`. Keep the subnet, the Traefik `ipv4_address` and the OpenClaw setting in step.
 - **Header origin:** every shared chain runs `middlewares-strip-identity-headers@file` before `middlewares-forward-auth`, so client-supplied identity headers are deleted on both Forward Auth routes (`openclaw-rtr` on `chain-auth-openclaw`) and routes that skip it (`openclaw-mobile-rtr`, `openclaw-monitor`). Forward Auth then sets `X-Forwarded-User` from its response (`authResponseHeaders`). Stripping after Forward Auth would delete that value. `tests/traefik/config.bats` enforces the order, the strip list and that every Docker-label router to a backend starts with a `chain-*@file`. Traefik deletes request headers with aliasing names on every entry point (`global.aliasHeadersStrategy: delete` in `services/traefik/config/traefik.yml`), so a normalizing backend cannot read a client-supplied alias of an identity header.
-- **Authorisation:** `allowUsers` in OpenClaw (exact, case-sensitive). The Pocket ID client group and the Entra enterprise-app assignment gate sign-in. No `?if=` condition is used because Entra ID has no group claim here.
+- **Authorisation:** `allowUsers` in OpenClaw (email-shaped identities match case-insensitively since v2026.12.8; other identities match exactly). The Pocket ID client group and the Entra enterprise-app assignment gate sign-in. No `?if=` condition is used because Entra ID has no group claim here.
 - **Shared token:** removed. OpenClaw refuses to start in this mode while a token is set. Recovery is a switch back to `token` mode (see the [service README](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trusted-proxy-authentication)).
 
 ### Dawarich Split Authentication Routers
+
+The [Authentication Register](AUTHENTICATION.md#split-router-review-notes) tracks
+these layers alongside native SSO candidates and dated upstream checks.
 
 Dawarich's main HTTPS router uses `chain-auth-dawarich@file` as defense in depth
 for the web UI, including protection against exposure of the upstream seeded
@@ -2885,12 +2964,26 @@ entrypoints serve tiny requests. svlazext uses the same `traefik.yml`.
 
 Services never mount `/var/run/docker.sock` directly. Instead, each gets its own [LinuxServer socket-proxy](https://github.com/linuxserver/docker-socket-proxy) instance with minimal permissions:
 
-- `CONTAINERS=1` — read container metadata only
-- `POST=0` — read-only, no mutations (Homepage)
+- `CONTAINERS=1`: allows every `GET` under `/containers`, including inspect (`GET /containers/{id}/json`), which returns each container's `Config.Env` and with it every env-delivered secret on the host.
+- `POST=0` (set explicitly or left at the image default): read-only, no mutations, on every proxy.
 - `ALLOW_LOGS=1`: required since socket-proxy 3.4.3 to read `/containers/{id}/logs`, even with `CONTAINERS=1`. Granted only to proxies whose consumer reads logs (Dozzle, Vector).
 - The other `ALLOW_*` subpath options (`ALLOW_ARCHIVE`, `ALLOW_CHANGES`, `ALLOW_EXPORT`, `ALLOW_TOP`) stay unset (default `0`) on every proxy.
 - Separate proxy per service to prevent lateral movement
 - Logging: the proxies log every request at the image default `info`, so Dozzle and `docker logs` keep the full stream. Vector drops only successful request lines (2xx, normal termination) before VictoriaLogs, so denials and errors stay searchable there; see [Vector § Pipeline and Filters](services/vector.md#pipeline-and-filters).
+
+| Proxy | Consumer | Enabled beyond image defaults (`PING`, `VERSION`, `EVENTS`) | Inspect | Why |
+| - | - | - | - | - |
+| `dozzle-docker-proxy` | Dozzle | `CONTAINERS`, `INFO`, `NETWORKS`, `SYSTEM`, `ALLOW_LOGS` | Yes | Logs, container details, network panel, disk usage; see [Dozzle § Docker Socket Proxy](services/dozzle.md#docker-socket-proxy) |
+| `gatus-docker-proxy` | Gatus sidecar | `CONTAINERS`, `EVENTS` | Yes | Label discovery; `EVENTS` is set explicitly for the `/events` stream |
+| `homepage-docker-proxy` | Homepage | `CONTAINERS` behind a path allow-list; `EVENTS=0`, `VERSION=0` | No | Container list and stats only |
+| `traefik-docker-proxy` | Traefik | `CONTAINERS` | Yes | Docker provider |
+| `vector-docker-proxy` | Vector | `CONTAINERS`, `INFO`, `ALLOW_LOGS`; `TIMEOUT_CLIENT` and `TIMEOUT_SERVER` set to `1440` | Yes | `docker_logs` source; long timeouts stop quiet containers being re-read every 10 minutes |
+
+**Homepage path allow-list.** The image has no flag that allows the container list without inspect, and the Homepage dashboard has no Forward Auth. The `homepage-docker-proxy` entrypoint override inserts one HAProxy rule ahead of the image's own rules that denies every path except `/_ping`, `/containers/json` and `/containers/{id}/stats` (optionally with an API version prefix such as `/v1.51`), then runs the image's `/docker-entrypoint.sh` on the edited template. It fails closed: if an image update changes the template's `bind @@BIND_PROTO@@` line or the entrypoint's template path, the proxy exits, its healthcheck fails and the deploy's `--wait` fails.
+
+**Residual risk.** Every consumer marked Inspect above can read the environment of every container on the host; live proxy logs confirm each calls `GET /containers/{id}/json`. A proxy rule cannot remove `Config.Env` from inspect responses, so the remaining mitigation is keeping secrets out of container env (file-mounted secrets). The Gatus sidecar is being replaced in #1625, so its proxy is unchanged for now.
+
+**Testing and denials.** `tests/socket-proxy/e2e` (CI E2E job; locally `SOCKET_PROXY_E2E=1` with Docker or Podman) starts each proxy from its own Compose definition against a real Docker socket. It checks that each consumer's endpoints are allowed, that other endpoints get 403, and that the Homepage wrapper refuses to start when the template changes shape. A 403 in a proxy log, which the `SocketProxyDenied` alert proposed in #1783 reports, means a consumer asked for an endpoint it is not granted. Grant it only after checking that the consumer needs it, then update the table above and the E2E test.
 
 **Why one proxy per service instead of sharing?**
 

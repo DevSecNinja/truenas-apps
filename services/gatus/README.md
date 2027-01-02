@@ -21,7 +21,7 @@ You need to know when services go down — ideally before users notice. Gatus mo
 - **Images**: [twinproduction/gatus](https://github.com/TwiN/gatus), [postgres](https://hub.docker.com/_/postgres), [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade), [tiredofit/db-backup](https://github.com/tiredofit/docker-db-backup), [gatus-sidecar](https://github.com/DevSecNinja/gatus-sidecar) (first-party, built from source, see [Sidecar Build](#sidecar-build)), [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy)
 - **User/Group**: `3103:3103` (`svc-app-gatus`)
 - **Networks**: `gatus-frontend` (Traefik-facing, fixed IPAM subnet `172.30.100.0/29`), `gatus-backend` (internal — Postgres, Redis, socket proxy, sidecar), `gatus-metrics` (internal; [vmagent](vmagent.md)'s scrape path to `/metrics` on `:8080`, stored in VictoriaMetrics as job `gatus`; only Gatus and vmagent join it)
-- **Reverse proxy**: Traefik with `chain-no-auth@file` middleware — the status page is intentionally public
+- **Reverse proxy**: Traefik with `chain-no-auth@file` middleware — the status page is intentionally public. `gatus-rtr` passes only `GET` and `HEAD` outside `/metrics` (matched in any letter case, as Gatus routes paths), plus `POST` to `/api/v1/endpoints/<key>/external`, which Gatus checks against that external endpoint's bearer token (DCCD's CD status push). `tests/monitoring/gatus_router.bats` keeps it that way.
 
 ### How Monitoring Works
 
@@ -67,7 +67,7 @@ A sidecar endpoint without `gatus.alerts` still appears on the status page but n
 
 Gatus resolves hostnames through Docker's embedded DNS (`127.0.0.11`), which forwards to the UniFi gateway. Names that exist only in the NAS Unbound records (`services/adguard/config/unbound/conf.d/a-records.conf`) fail with `no such host`. Sidecar endpoints avoid this by setting `gatus.url` to Traefik's monitoring IP with a `Host` header. Without a `gatus.url` label, the sidecar falls back to probing `https://<host>` and hits the same lookup failure.
 
-The `traefik-ext - HTTP` and `adguard-ext - HTTP` endpoints need the real hostname for TLS SNI and the certificate-expiry condition. They set a per-endpoint `client.dns-resolver: "udp://${IP_SVLNAS}:53"`, which resolves through NAS AdGuard and Unbound.
+The `traefik-ext - HTTP` and `adguard-ext - HTTP` endpoints need the real hostname for TLS SNI and the certificate-expiry condition. They set a per-endpoint `client.dns-resolver: "udp://${IP_SVLNAS}:53"`, which resolves through NAS AdGuard and Unbound. Both checks are paused with `enabled: false` while svlazext stays deallocated (Q317); delete that line to turn them back on.
 
 - Both checks also fail while NAS AdGuard is down. AdGuard has its own check; when all three are red, start with AdGuard.
 - There is no container-wide `dns:` override, so SMTP and webhook delivery never depend on AdGuard.
@@ -114,12 +114,12 @@ Keep the Renovate comment directly above `build:` when editing the compose file,
 
 | Container | Role |
 | - | - |
-| `gatus-init` | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) |
+| `gatus-init` | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) and hands the directory and `gatus-sidecar.yaml` to `3103` |
 | `gatus` | Uptime monitor and status page |
 | `gatus-db-upgrade` | One-shot: pgautoupgrade for automatic Postgres major version upgrades |
 | `gatus-db` | PostgreSQL database for historical uptime data |
 | `gatus-db-backup` | One-shot nightly backup sidecar (restarted by `dccd.sh`) |
-| `gatus-sidecar` | Auto-generates monitoring config from Docker labels via socket proxy |
+| `gatus-sidecar` | Auto-generates monitoring config from Docker labels via socket proxy (runs as `3103:3103`, after `gatus-init`) |
 | `gatus-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access |
 
 ### Config Management

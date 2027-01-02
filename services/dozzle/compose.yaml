@@ -8,12 +8,15 @@ services:
   dozzle-init:
     image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
     container_name: dozzle-init
-    env_file:
-      - path: .env # Decrypted from secret.sops.env
-        required: false
     environment:
       # Keep equal to DOZZLE_AUTH_PROVIDER on the dozzle service.
       - DOZZLE_AUTH_PROVIDER=oidc
+      # Only the values checked below, interpolated from .env; the header
+      # secret DOZZLE_MCP_PROXY_TOKEN is for Traefik's label only.
+      - DOMAINNAME=${DOMAINNAME:-}
+      - DOZZLE_AUTH_OIDC_CLIENT_ID=${DOZZLE_AUTH_OIDC_CLIENT_ID:-}
+      - DOZZLE_AUTH_OIDC_CLIENT_SECRET=${DOZZLE_AUTH_OIDC_CLIENT_SECRET:-}
+      - DOZZLE_MCP_TOKEN=${DOZZLE_MCP_TOKEN:-}
     restart: "no"
     network_mode: none
     mem_limit: 64m
@@ -65,25 +68,29 @@ services:
       dozzle-docker-proxy:
         condition: service_healthy
     env_file:
-      - path: .env # Decrypted from secret.sops.env
-        required: false
+      # No .env here: it also holds DOZZLE_MCP_PROXY_TOKEN, which only
+      # Traefik's dozzle-mcp-rtr label needs (Compose interpolation). Dozzle
+      # warns about any DOZZLE_* variable it does not know, so pass only the
+      # secrets it reads.
       - path: ../shared/env/tz.env
     environment:
       - DOZZLE_NO_ANALYTICS=true
       # Pocket ID owns the users, roles and filters (README "Authentication and
       # Authorization"). Forward Auth stays on the UI router. To disconnect
       # from the IdP, set this and the dozzle-init copy to none.
-      # DOZZLE_AUTH_OIDC_CLIENT_ID and _SECRET come from .env.
       - DOZZLE_AUTH_PROVIDER=oidc
       - DOZZLE_AUTH_OIDC_ISSUER=https://id.${DOMAINNAME}
       - DOZZLE_AUTH_OIDC_NAME=Pocket ID
+      - DOZZLE_AUTH_OIDC_CLIENT_ID=${DOZZLE_AUTH_OIDC_CLIENT_ID:-}
+      - DOZZLE_AUTH_OIDC_CLIENT_SECRET=${DOZZLE_AUTH_OIDC_CLIENT_SECRET:-}
       # Re-read roles and filters from Pocket ID at least every 8 hours.
       - DOZZLE_AUTH_TTL=8h
       # Read-only MCP tools at /api/mcp for Copilot app agents. Traefik's
       # header secret on dozzle-mcp-rtr is the outer gate; with an auth
-      # provider set, Dozzle also requires DOZZLE_MCP_TOKEN (from .env) as
-      # an Authorization: Bearer inner gate (see README "MCP Server").
+      # provider set, Dozzle also requires DOZZLE_MCP_TOKEN as an
+      # Authorization: Bearer inner gate (see README "MCP Server").
       - DOZZLE_ENABLE_MCP=true
+      - DOZZLE_MCP_TOKEN=${DOZZLE_MCP_TOKEN:-}
     user: "3109:3109" # svc-app-dozzle
     deploy:
       update_config:
@@ -196,6 +203,11 @@ services:
       # Without it the proxy answers 403 when the panel opens. POST=0 below
       # still blocks every network change.
       - NETWORKS=1
+      # Read-only GET /system/df: Dozzle 11.6 reads volume sizes and
+      # reclaimable image space (DiskUsage in internal/container/docker/
+      # client.go). Without it the proxy answers 403, which trips the
+      # SocketProxyDenied alert. POST=0 below still blocks every prune.
+      - SYSTEM=1
       # Required: Dozzle streams /containers/{id}/logs. socket-proxy 3.4.3+
       # denies log reads unless ALLOW_LOGS=1, even with CONTAINERS=1.
       - ALLOW_LOGS=1

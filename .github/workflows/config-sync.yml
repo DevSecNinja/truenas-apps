@@ -12,7 +12,7 @@ permissions: {}
 
 jobs:
   sync:
-    uses: DevSecNinja/.github/.github/workflows/config-sync.yml@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
+    uses: DevSecNinja/.github/.github/workflows/config-sync.yml@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
     permissions:
       contents: write
       pull-requests: write

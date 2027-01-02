@@ -201,17 +201,27 @@ Create the client in Pocket ID (`https://id.${DOMAINNAME}`) under
 
 - Name: `Sure`
 - **Callback URLs**: `https://sure.${DOMAINNAME}/auth/openid_connect/callback`
+- **Logout Callback URLs**: `https://sure.${DOMAINNAME}/auth/logout/callback`.
+    Sure signs out at Pocket ID's end-session endpoint and returns here.
 - **PKCE**: on
-- **Public Client**: off
-- **Logo**, **Light** slot: paste
+- **Public Client**: off (Sure sends the client secret)
+- **Logo**, **Light** and **Dark** slots: selfh.st has no Sure icon, so paste
     `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/sure.svg`
-    into **Search icons or paste an image URL** and choose **Use as light
-    logo**.
+    (green and grey, readable on both themes) into **Search icons or paste an
+    image URL**, choose **Use as light logo**, then paste it again and choose
+    **Use as dark logo**. If the SVG is rejected, use
+    `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/sure.png`.
 
 Create the client and copy the Client ID and Client secret; Pocket ID shows the
 secret only once. Set **Client Launch URL** to `https://sure.${DOMAINNAME}`
 and save. On the **Access** tab, under **Allowed User Groups**, tick only the
 owner's group (not **All users**) and save.
+
+Before the first sign-in, open **Administration → Users**, select your own
+user and click **Mark as verified** (or tick **Email address is verified**)
+if the email is not verified yet. Sure 2026.12.9 does not check
+`email_verified`, but the account it creates takes this email. Do not turn on
+**Emails verified by default**.
 
 ## First-Run Setup
 
@@ -220,8 +230,10 @@ Run the host steps on `svlnas` with the aliases from
 [brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout).
 Traefik references `sure-frontend` as an external network that only the Sure
 Custom App creates. Until it exists, a scheduled DCCD run records a Traefik
-deploy failure while the running containers keep serving. Pause the scheduled
-DCCD job before merging, or run the steps promptly after merge.
+deploy failure while the running containers keep serving. Before merging,
+pause the scheduled DCCD job (**System → Advanced Settings → Cron Jobs**, edit
+the `dccd.sh` job and clear **Enabled**) and wait until `pgrep -af dccd.sh`
+prints nothing. Re-enable the job after step 5.
 
 1. Before merge, on the Windows workstation, from the repository root with the
     SOPS age key, create the [Pocket ID client](#pocket-id-sign-in) and fill
@@ -282,8 +294,9 @@ DCCD job before merging, or run the steps promptly after merge.
         and not a PDF), set the separator to semicolon, the decimal
         separator to comma and the date format to `dd-mm-yyyy`, then map
         the columns.
-    6. Verify: the Gatus Sure endpoint is green and `sudo docker ps` shows
-        the Sure containers healthy.
+    6. Verify: the login page shows only **Sign in with Pocket ID** and no
+        password field, the Gatus Sure endpoint is green and `sudo docker ps`
+        shows the Sure containers healthy.
 
     Import real ING exports only after layer 2 is merged and
     `sure-db-backup` has completed successfully once (#1845).

@@ -284,7 +284,8 @@ teardown() {
 	assert_success
 	run env LC_ALL=C sort -u <<<"${output}"
 	assert_output 'airtrail_sites dstdomain'
-	run awk '$1 == "acl" && $2 == "airtrail_sites" { for (i = 4; i <= NF; i++) print $i }' "${AIRTRAIL_SQUID_CONF}"
+	# Hosts follow the -n flag (hostname match only, no reverse DNS).
+	run awk '$1 == "acl" && $2 == "airtrail_sites" { if ($4 != "-n") print "missing -n"; for (i = 5; i <= NF; i++) print $i }' "${AIRTRAIL_SQUID_CONF}"
 	assert_success
 	run env LC_ALL=C sort <<<"${output}"
 	assert_output 'api.adsbdb.com
@@ -436,8 +437,12 @@ acl tls_ports port 443'
 			["matchDatasources", "matchFileNames"], "must cover every AirTrail image without additional selectors");
 		assert.equal(rule.automerge, false, "every image update needs manual review");
 		assert.equal(rule.groupName, null, "image updates must not inherit grouping");
+		// A branch of one must not keep the shared postgres group minimum (#1959).
+		assert.equal(rule.minimumGroupSize, 1, "ungrouped branches hold a single update");
 		const later = rules.slice(rules.indexOf(rule) + 1);
 		assert.equal(later.some(r => r.automerge === true), false, "no later rule may re-enable automerge");
+		assert.equal(later.some(r => Object.hasOwn(r, "minimumGroupSize")), false,
+			"no later rule may raise the group minimum again");
 		console.log("true");
 	' "${AIRTRAIL_REPO_ROOT}/renovate.json5"
 	assert_success

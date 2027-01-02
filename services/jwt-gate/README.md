@@ -73,7 +73,10 @@ service's router adds the middleware.
     grant it to the consuming app's client (see [Pocket ID](#pocket-id)).
 2. Add the route to `config/jwt-gate.json`.
 3. Add the `jwt-gate-<route>` ForwardAuth middleware and the
-    `jwt-gate-<route>-metadata` router to `compose.yaml`.
+    `jwt-gate-<route>-metadata` router to `compose.yaml`. Copy the existing
+    middleware labels, including `trustForwardHeader=false` and
+    `maxResponseBodySize`: without them Traefik logs a warning on every
+    reload, and `tests/jwt-gate/compose.bats` fails.
 4. Add the service's static token to `secret.sops.env` with a `GENERATE`
     sentinel and name it in `upstream_token_env`. Every route needs one.
 5. On the service's router, use `jwt-gate-<route>@docker` together with
@@ -203,7 +206,7 @@ Checks of the pinned digest on 2026-12-22:
 - **Trivy** 0.77.0 (`linux/amd64`): 0 vulnerabilities of any severity in the
     Alpine 3.23 base packages of the Docker Hardened static image and in the
     `jwt-gate` Go binary.
-- **Ledger:** DevSecNinja/image-release-ledger tracks
+- **Ledger:** DevSecNinja/release-ledger tracks
     `ghcr.io/devsecninja/jwt-gate` with the semver tag pattern
     `^\d{1,3}\.\d+\.\d+$`, so later releases soak from their first-seen time.
 
