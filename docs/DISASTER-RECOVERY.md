@@ -380,6 +380,13 @@ the checkout as "dubious ownership" (`dccd.sh` passes `safe.directory` only to
 its own `git` calls). `dccd.sh` reads the Age key from `<-d path>/age.key` by
 default, so the commands need no `-k`.
 
+Before enabling them, give `truenas_admin` passwordless sudo for the two
+commands `dccd.sh` runs through `sudo`: under **Credentials → Users →
+truenas_admin → Edit**, add `/usr/bin/docker` and
+`/usr/bin/cat /root/.docker/config.json` to **Allowed sudo commands with no
+password**. Cron cannot answer a password prompt, so a manual run that asks for
+the password once does not prove the jobs will work.
+
 | Setting | Hourly deploy | Nightly forced deploy |
 | - | - | - |
 | Command | `bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -q` | `bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -f -p -B` |
@@ -397,10 +404,13 @@ bounds its stored backup count.
 
 Both DCCD jobs hide standard error as well, an exception to
 [Shell Script Logging](ARCHITECTURE.md#shell-script-logging): `dccd.sh` writes
-every line to the journal, which Vector ships to VictoriaLogs
+its log messages to the journal, which Vector ships to VictoriaLogs
 ([DCCD queries](QUERIES.md#dccd)), and it reports a failed deployment to
 Gatus, which alerts. Showing standard error would mail warnings from routine
-runs several times a day.
+runs several times a day. The journal holds only those log messages, not the
+raw standard error of every command (a failed `git fetch`, for example, logs
+a generic error there). When the journal does not explain a failure, rerun
+the same command by hand as `truenas_admin` to see the full output.
 
 Two daily reports run as `root` and keep standard error visible, so only their
 warnings and errors are mailed:
@@ -445,5 +455,6 @@ Use this as a quick reference:
 - [ ] Create TrueNAS Custom App entries in the UI (`_bootstrap` first, Traefik last)
 - [ ] Run the CD script to validate
 - [ ] Verify all containers are healthy
+- [ ] Give `truenas_admin` passwordless sudo for `/usr/bin/docker` and `/usr/bin/cat /root/.docker/config.json`
 - [ ] Re-create the hourly and nightly DCCD cron jobs (as `truenas_admin`)
 - [ ] Re-create the TrueNAS health report and storage report cron jobs (as `root`)

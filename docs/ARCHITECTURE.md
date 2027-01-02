@@ -3200,10 +3200,12 @@ LOG_TAG="dccd"
 container state and failed health probe output alongside log tails; the summary
 reports deployment failure rather than assuming a timeout. Cron may hide
 standard output, but **must not hide standard error**. The DCCD cron jobs on
-`svlnas` are the exception: they hide both, because `dccd.sh` writes every line
-to the journal (shipped to VictoriaLogs) and reports a failed deployment to
-Gatus, which alerts, while a visible standard error would mail routine warnings
-several times a day. See
+`svlnas` are the exception: they hide both, because `dccd.sh` writes its log
+messages to the journal (shipped to VictoriaLogs) and reports a failed
+deployment to Gatus, which alerts, while a visible standard error would mail
+routine warnings several times a day. The journal does not hold the raw
+standard error of every command, so some failures need a manual rerun with
+standard error visible. See
 [Disaster Recovery § Step 11](DISASTER-RECOVERY.md#step-11-re-create-the-cron-jobs).
 Diagnostics omit the full
 container environment; review logs and probe output for secrets before sharing.
