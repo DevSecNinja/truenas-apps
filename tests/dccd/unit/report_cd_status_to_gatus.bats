@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# Unit tests for report_cd_status_to_gatus() and url_encode_simple()
+# Unit tests for report_cd_status_to_gatus(), gatus_failure_message(),
+# _handle_gatus_exit() and url_encode_simple()
 
 setup() {
     load '../helpers/common'
@@ -122,6 +123,40 @@ teardown() {
     assert_failure
     run cat "${MOCK_LOG}/curl.stdin"
     assert_output 'header = "Authorization: Bearer synthetic\"cd\\token"'
+}
+
+# --- gatus_failure_message / _handle_gatus_exit tests ---
+
+@test "gatus_failure_message: names failed apps once, drops unsafe names, caps at five and adds the commit" {
+    set -e # common_setup disables errexit; fail on any assertion
+    create_mock "git" 0 "abc1234"
+    _DEPLOY_FAILED_APPS=(grafana immich grafana 'bad name&x=1' _bootstrap a b c d)
+    run gatus_failure_message "9 deployment(s) failed"
+    assert_success
+    assert_output "9 deployment(s) failed: grafana, immich, _bootstrap, a, b and 2 more at abc1234 - check logs for details"
+}
+
+@test "gatus_failure_message: omits apps and commit when neither is known" {
+    set -e # common_setup disables errexit; fail on any assertion
+    create_mock "git" 128 "fatal: not a git repository"
+    _DEPLOY_FAILED_APPS=()
+    run gatus_failure_message "CD pipeline exited with code 1"
+    assert_success
+    assert_output "CD pipeline exited with code 1 - check logs for details"
+}
+
+@test "_handle_gatus_exit: reports the failed apps and the deployed commit to Gatus" {
+    set -e # common_setup disables errexit; fail on any assertion
+    create_mock "date" 0 "1000"
+    GATUS_URL="https://gatus.example.com"
+    GATUS_CD_TOKEN="test-token"
+    create_mock "git" 0 "abc1234"
+    _CD_START_TIME=$(date +%s)
+    _DEPLOY_ERRORS=2
+    _DEPLOY_FAILED_APPS=(grafana immich)
+    run _handle_gatus_exit 0
+    assert_success
+    assert_mock_called_with "curl" "success=false&error=2%20deployment(s)%20failed:%20grafana,%20immich%20at%20abc1234%20-%20check%20logs%20for%20details&duration="
 }
 
 # --- read_dotenv_value / unexport_secret_vars tests ---

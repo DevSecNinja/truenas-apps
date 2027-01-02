@@ -63,6 +63,8 @@ alerts at the first failed check instead of the default five.
 
 A sidecar endpoint without `gatus.alerts` still appears on the status page but never notifies anyone. For routed services, the coverage check in `tests/monitoring/routers.bats` fails CI when the label is missing; see [Architecture](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint) for the exact rule and the allowlist.
 
+A failed DCCD run reports an error text that names what broke, for example `2 deployment(s) failed: grafana, immich at abc1234 - check logs for details`. It lists up to five failed apps (then `and N more`) and the short commit checked out on the host; a run that exits early (for example a failed `git fetch`) reports `CD pipeline exited with code N` with the commit. Both are public repository data. App names outside `[a-z0-9_-]` are left out. The text shows on the endpoint's status page. Gatus v5.38.0 leaves result errors out of email alerts; the email includes it from the first release with [TwiN/gatus#1936](https://github.com/TwiN/gatus/pull/1936).
+
 #### Internal-Only Hostnames
 
 Gatus resolves hostnames through Docker's embedded DNS (`127.0.0.11`), which forwards to the UniFi gateway. Names that exist only in the NAS Unbound records (`services/adguard/config/unbound/conf.d/a-records.conf`) fail with `no such host`. Sidecar endpoints avoid this by setting `gatus.url` to Traefik's monitoring IP with a `Host` header. Without a `gatus.url` label, the sidecar falls back to probing `https://<host>` and hits the same lookup failure.
