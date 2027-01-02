@@ -200,6 +200,7 @@ Create the client in Pocket ID (`https://id.${DOMAINNAME}`) under
 **Administration → Clients → Add client**:
 
 - Name: `Sure`
+- **Description**: `Personal finance: accounts, budgets and net worth`
 - **Callback URLs**: `https://sure.${DOMAINNAME}/auth/openid_connect/callback`
 - **Logout Callback URLs**: `https://sure.${DOMAINNAME}/auth/logout/callback`.
     Sure signs out at Pocket ID's end-session endpoint and returns here.

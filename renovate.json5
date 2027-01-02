@@ -409,12 +409,14 @@
     {
       // Each new Sure digest must re-pass the image gate before merging:
       // the owner-accepted .trivyignore.yaml entries are pinned to the
-      // 2026.12.9 image and its package versions (#1845).
+      // 2026.12.9 image and its package versions (#1845). Ungrouped, as for
+      // AirTrail, so minimumGroupSize 1 keeps Sure's postgres updates (#1959).
       description: "Require exact-artifact review for every Sure image update",
       matchDatasources: ["docker"],
       matchFileNames: ["services/sure/compose.yaml"],
       automerge: false,
       groupName: null,
+      minimumGroupSize: 1,
     },
     {
       description: "Require exact-artifact review for every Trek image update",
