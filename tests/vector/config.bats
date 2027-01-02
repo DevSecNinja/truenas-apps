@@ -62,7 +62,8 @@ q() { yq -r "$1" "${COMPOSE}"; }
     run q '.services.vector.volumes[]'
     assert_line './config:/etc/vector:ro'
     assert_line './data/vector:/var/lib/vector'
-    [ "${#lines[@]}" -eq 2 ]
+    assert_line '/sys/fs/cgroup:/host/sys/fs/cgroup:ro'
+    [ "${#lines[@]}" -eq 3 ]
     [ "$(q '.services."vector-init".network_mode')" = "none" ]
     [ "$(q '.services."vector-init".volumes | join(",")')" = "./data:/data" ]
     run q '.services."vector-init".command[2]'
@@ -168,14 +169,16 @@ q() { yq -r "$1" "${COMPOSE}"; }
 }
 
 @test "vector and vector-journal serve their own pipeline metrics, unpublished, to vmagent" {
-    local pair service config scrape="${REPO_ROOT}/services/vmagent/config/scrape.yml"
+    local pair service config inputs scrape="${REPO_ROOT}/services/vmagent/config/scrape.yml"
     for pair in vector:vector.yaml vector-journal:journal.yaml; do
         service="${pair%%:*}"
         config="${REPO_ROOT}/services/vector/config/${pair#*:}"
+        inputs='self_metrics'
+        [[ "${service}" == "vector" ]] && inputs='self_metrics,container_usage,container_info'
         run yq -r '.sources.self_metrics | [.type, .tags.host_key] | join(",")' "${config}"
         assert_output 'internal_metrics,'
         run yq -r '.sinks.self_metrics_exporter | [.type, .address, (.inputs | join(","))] | join(" ")' "${config}"
-        assert_output 'prometheus_exporter 0.0.0.0:9598 self_metrics'
+        assert_output "prometheus_exporter 0.0.0.0:9598 ${inputs}"
         # Only the logs pipeline feeds the VictoriaLogs sink.
         run yq -r '.sinks.victorialogs.inputs[]' "${config}"
         refute_line 'self_metrics'
@@ -185,6 +188,29 @@ q() { yq -r "$1" "${COMPOSE}"; }
         run yq -r ".scrape_configs[] | select(.job_name == \"${service}\") | [.static_configs[0].targets[0], .static_configs[0].labels.instance] | join(\" \")" "${scrape}"
         assert_output "${service}:9598 ${service}"
     done
+}
+
+@test "per-container CPU and memory come read-only from the docker cgroups, named via the proxy" {
+    # Docker on TrueNAS uses the cgroupfs driver: containers are docker/<id>.
+    run yq -r '.sources.containers | [.type, (.collectors | join(",")), .cgroups.base, .cgroups.levels, (.cgroups.groups.includes | join(","))] | join(" ")' "${CONFIG}"
+    assert_output 'host_metrics cgroups docker 2 docker/*'
+    # SYSFS_ROOT/fs/cgroup must be the read-only mount of the host's tree.
+    run q '.services.vector.environment[]'
+    assert_line 'SYSFS_ROOT=/host/sys'
+    run q '.services.vector.volumes[]'
+    assert_line '/sys/fs/cgroup:/host/sys/fs/cgroup:ro'
+    # Collected more often than vmagent scrapes, so the exporter's 60-second
+    # flush never expires a live series between two collections.
+    (($(yq -r '.sources.containers.scrape_interval_secs' "${CONFIG}") < 60))
+    (($(yq -r '.sources.container_list.scrape_interval_secs' "${CONFIG}") < 60))
+    [ "$(yq -r '.sinks.self_metrics_exporter.flush_period_secs // 60' "${CONFIG}")" = "60" ]
+    # Names come through the existing read-only proxy, nothing new.
+    run yq -r '.sources.container_list | [.type, .endpoint, (.method // "GET")] | join(" ")' "${CONFIG}"
+    assert_output 'http_client http://vector-docker-proxy:2375/containers/json GET'
+    # Only the two series per container leave Vector.
+    run yq -r '.transforms.container_usage | [.drop_on_abort, .source] | join(" ")' "${CONFIG}"
+    assert_output --partial 'true if !includes(["cgroup_cpu_usage_seconds_total", "cgroup_memory_current_bytes"], .name)'
+    assert_output --partial '.tags = {"container_id": parts.id}'
 }
 
 @test "vector-syslog stores audit records as allowlisted fields only, and counts rejects" {

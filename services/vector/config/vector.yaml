@@ -3,6 +3,8 @@
 # (issue #1523). Replaces Alloy's loki.source.docker pipeline on svlnas with the
 # same labels and filters. Docker is reached only through the read-only
 # vector-docker-proxy; VictoriaLogs over the internal victoria-backend network.
+# Also serves per-container CPU and memory from the host's cgroups, with a
+# container_info metric for names, on the exporter that vmagent scrapes.
 data_dir: /var/lib/vector
 
 api:
@@ -31,6 +33,35 @@ sources:
       # No `host` tag (the container hostname): vmagent's external label
       # host=svlnas names the host.
       host_key: ""
+
+  # Per-container CPU and memory, read from the host's cgroup v2 tree
+  # (mounted read-only at /host/sys/fs/cgroup; SYSFS_ROOT in compose.yaml).
+  # Docker on TrueNAS uses the cgroupfs driver, so each container is the
+  # cgroup docker/<64-hex ID>; levels 2 stops at the containers themselves.
+  # Every container costs three small file reads per scrape. Scraped twice
+  # per vmagent interval so the exporter never expires a series between them.
+  containers:
+    type: host_metrics
+    collectors:
+      - cgroups
+    namespace: docker
+    scrape_interval_secs: 30
+    cgroups:
+      base: docker
+      levels: 2
+      groups:
+        includes:
+          - docker/*
+
+  # Container names for the cgroup metrics, which carry only the container
+  # ID. Lists running containers through the existing read-only proxy
+  # (CONTAINERS=1, already granted for docker_logs).
+  container_list:
+    type: http_client
+    endpoint: http://vector-docker-proxy:2375/containers/json
+    scrape_interval_secs: 30
+    decoding:
+      codec: json
 
 transforms:
   # Labels as Alloy's discovery.relabel "containers" set them.
@@ -123,13 +154,76 @@ transforms:
       del(.opt_out)
       del(.dedupe_key)
 
+  # Keeps two series per container: CPU time used (counter) and memory in
+  # use including page cache (gauge). Drops the other cgroup metrics, the
+  # docker/ parent and every non-container cgroup before they leave Vector.
+  # The cgroup path becomes container_id; host and collector tags go
+  # (vmagent adds host=svlnas).
+  container_usage:
+    type: remap
+    inputs:
+      - containers
+    drop_on_abort: true
+    source: |
+      if !includes(["cgroup_cpu_usage_seconds_total", "cgroup_memory_current_bytes"], .name) {
+        abort
+      }
+      parts, err = parse_regex(string(.tags.cgroup) ?? "", r'^docker/(?P<id>[0-9a-f]{64})$')
+      if err != null {
+        abort
+      }
+      .tags = {"container_id": parts.id}
+
+  # One record per running container with only its ID, name and Compose
+  # labels; the rest of the listing (other labels, mounts, ports) is dropped.
+  container_names:
+    type: remap
+    inputs:
+      - container_list
+    drop_on_abort: true
+    source: |
+      id = string(.Id) ?? ""
+      if !match(id, r'^[0-9a-f]{64}$') {
+        abort
+      }
+      names = array(.Names) ?? []
+      labels = object(.Labels) ?? {}
+      . = {
+        "info": 1,
+        "container_id": id,
+        "container": replace(string(names[0]) ?? "", r'^/', ""),
+        "compose_project": string(labels."com.docker.compose.project") ?? "",
+        "compose_service": string(labels."com.docker.compose.service") ?? ""
+      }
+
+  # docker_container_info{container_id, container, compose_project,
+  # compose_service} 1. Join it on container_id for names, for example:
+  #   rate(docker_cgroup_cpu_usage_seconds_total[5m])
+  #     * on (container_id) group_left (container) docker_container_info
+  container_info:
+    type: log_to_metric
+    inputs:
+      - container_names
+    metrics:
+      - type: gauge
+        field: info
+        namespace: docker
+        name: container_info
+        tags:
+          container_id: "{{ container_id }}"
+          container: "{{ container }}"
+          compose_project: "{{ compose_project }}"
+          compose_service: "{{ compose_service }}"
+
 sinks:
-  # Only Vector's own metrics. vmagent scrapes them (job `vector`) over
-  # victoria-backend; the port is not published.
+  # Vector's own metrics and the per-container usage. vmagent scrapes them
+  # (job `vector`) over victoria-backend; the port is not published.
   self_metrics_exporter:
     type: prometheus_exporter
     inputs:
       - self_metrics
+      - container_usage
+      - container_info
     address: 0.0.0.0:9598
 
   victorialogs:
