@@ -924,7 +924,8 @@ down from the container removal until its redeploy finishes.
 **Before merging** (owner): pause the scheduled DCCD job on every server that
 runs an affected app, and wait for a running deployment to finish
 (`pgrep -af dccd.sh` prints nothing). On `svlnas` the job is under
-**System → Advanced Settings → Cron Jobs**: edit the `dccd.sh` job and clear
+**System → Advanced Settings → Cron Jobs**: edit both `dccd.sh` jobs (hourly
+and nightly) and clear
 **Enabled**. On `svlazext`, comment out the `dccd.sh -S svlazext` line in the
 crontab that runs it (`crontab -e`). Then merge the PR.
 
@@ -3198,7 +3199,13 @@ LOG_TAG="dccd"
 `log_data ERROR` on stderr. On TrueNAS, `dump_project_logs_tail` adds selected
 container state and failed health probe output alongside log tails; the summary
 reports deployment failure rather than assuming a timeout. Cron may hide
-standard output, but **must not hide standard error**. Diagnostics omit the full
+standard output, but **must not hide standard error**. The DCCD cron jobs on
+`svlnas` are the exception: they hide both, because `dccd.sh` writes every line
+to the journal (shipped to VictoriaLogs) and reports a failed deployment to
+Gatus, which alerts, while a visible standard error would mail routine warnings
+several times a day. See
+[Disaster Recovery § Step 11](DISASTER-RECOVERY.md#step-11-re-create-the-cron-jobs).
+Diagnostics omit the full
 container environment; review logs and probe output for secrets before sharing.
 
 ### Helpers
