@@ -195,12 +195,20 @@ pocket_compose_config() {
   assert_output "true"
 }
 
-@test "config: app Docker and OTEL logging are disabled without disabling backup receipt logging" {
+@test "config: app logs stay host-local and redacted, with OTEL off and backup receipt logging intact" {
   run --separate-stderr pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
   assert_success
   local document="${output}"
+  # v3.3.0 redacts login codes only at info or above; alloy.logs=false keeps
+  # the lines out of Alloy and Vector (README "Recovery Token Log Privacy").
   run jq -e '
-    (.services["pocket-id"].logging.driver == "none") and
+    (.services["pocket-id"].logging == {
+      "driver": "local", "options": {"max-size": "5m", "max-file": "3"}
+    }) and
+    (.services["pocket-id"].labels["alloy.logs"] == "false") and
+    (.services["pocket-id"].environment.LOG_LEVEL == "info") and
+    (.services["pocket-id"].environment.LOG_JSON == "true") and
+    (.services["pocket-id"].environment.LOG_QUERY_ARGS == "false") and
     (.services["pocket-id"].environment.OTEL_LOGS_EXPORTER == "none") and
     (.services["pocket-id"].environment.OTEL_TRACES_EXPORTER == "none") and
     (.services["pocket-id-db-backup"].logging.driver != "none")

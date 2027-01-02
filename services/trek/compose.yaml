@@ -110,7 +110,7 @@ services:
       LOG_LEVEL: info
     # TREK logs request paths verbatim, including live invite tokens (reviewed
     # in 5.1.4; no 5.2/5.3 fix noted), and Vector exports container logs
-    # unredacted; discard them like Pocket ID.
+    # unredacted; discard them.
     logging:
       driver: none
     restart: on-failure:3
