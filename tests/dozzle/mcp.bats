@@ -61,11 +61,25 @@ routers() {
 }
 
 @test "OIDC and MCP credentials are not set inline in compose" {
+    local service name
+    for service in dozzle dozzle-init; do
+        for name in DOZZLE_AUTH_OIDC_CLIENT_ID DOZZLE_AUTH_OIDC_CLIENT_SECRET DOZZLE_MCP_TOKEN; do
+            # Each secret arrives only by interpolation from the stack's .env.
+            [ "$(env_of "${service}" | grep "^${name}=")" = "${name}=\${${name}:-}" ]
+        done
+    done
+}
+
+@test "the header secret stays out of both container environments" {
+    # Dozzle logs "Unexpected environment variable" for unknown DOZZLE_* names.
+    # Traefik reads the secret only from the interpolated router label.
+    [ "$(yq -r '.services.dozzle.env_file[].path' "${COMPOSE}")" = "../shared/env/tz.env" ]
+    [ "$(yq -r '.services."dozzle-init".env_file' "${COMPOSE}")" = "null" ]
+    local service
     for service in dozzle dozzle-init; do
         run env_of "${service}"
-        [[ "${output}" != *"DOZZLE_AUTH_OIDC_CLIENT_ID="* ]]
-        [[ "${output}" != *"DOZZLE_AUTH_OIDC_CLIENT_SECRET="* ]]
-        [[ "${output}" != *"DOZZLE_MCP_TOKEN="* ]]
+        [ "${status}" -eq 0 ]
+        [[ "${output}" != *DOZZLE_MCP_PROXY_TOKEN* ]]
     done
 }
 
