@@ -1,0 +1,51 @@
+---
+# nfrastack/db-backup v5 configuration for gatus-db-backup (pilot for #80).
+# Mounted read-only at /config/db-backup.yml. The shape matches the CI restore
+# test (scripts/gha-backup-restore-test-v5.sh): one connection, one job named
+# db01 (dccd.sh -B matches it to the dccd.backup-jobs label), SHA1, zstd,
+# 48-hour retention, an explicit snapshot transaction, and AGE encryption to
+# the public recipient(s) in services/shared/env/db-backup.env. List every
+# DB_BACKUP_AGE_RECIPIENT* from that file here: dccd.sh -B fails any artifact
+# whose recipients differ from it.
+log:
+  type: console
+  colour: false
+# The one-shot run never reaches its first check, and gatus-backend has no
+# egress anyway; disabled so the image never calls home.
+check_new_version:
+  enabled: false
+defaults:
+  checksum: sha1
+  compression:
+    type: zstd
+  storage:
+    backend: filesystem
+    path: /backup
+  retention:
+    within: 2880m
+profiles:
+  connections:
+    db:
+      type: postgres
+      host: gatus-db
+      port: 5432
+      user: gatus
+      pass: env://DB_PASS
+  databases:
+    db:
+      connection: db
+      include:
+        - gatus
+      options:
+        single_transaction: true
+  encryption:
+    age:
+      type: age
+      recipients:
+        - env://DB_BACKUP_AGE_RECIPIENT
+jobs:
+  - name: db01
+    database: db
+    encryption: age
+    schedule:
+      interval: 1440

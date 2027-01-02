@@ -315,14 +315,30 @@ inspect_accounts() {
 }
 
 backup_is_fresh() {
-    local prefix="${1:-}" file
-    # A completed dump is a non-empty, recent artifact with a non-empty SHA1
-    # sidecar (DEFAULT_CHECKSUM=SHA1); empty or partial output does not count.
-    # An optional prefix restricts the match to one job's engine (<type>_...).
+    local prefix="${1:-}" job="${2:-}" file
+    # A completed dump is a non-empty, recent artifact with a non-empty
+    # checksum record: a SHA1 sidecar (v4, DEFAULT_CHECKSUM=SHA1), or for an
+    # nfrastack/db-backup v5 .age artifact a JSON sidecar with status ok.
+    # Empty or partial output does not count. An optional prefix restricts v4
+    # matches to one job's engine (<type>_...); an optional v5 job name (dbNN)
+    # requires the JSON sidecar to name that job.
     while IFS= read -r -d '' file; do
-        case "${file}" in *.sha1 | *.log | *.tmp | *.part) continue ;; *) ;; esac
+        case "${file}" in *.sha1 | *.json | *.log | *.tmp | *.part) continue ;; *) ;; esac
+        if [ -n "${job}" ]; then
+            [[ "${file}" == *.age ]] || continue
+            # shellcheck disable=SC2016 # $job is a jq variable.
+            if host_query jq -e --arg job "${job}" '.status == "ok" and .job.name == $job' \
+                "${file}.json" >/dev/null 2>&1; then
+                return 0
+            fi
+            continue
+        fi
         case "${file##*/}" in "${prefix}"*) ;; *) continue ;; esac
         if host_query test -s "${file}.sha1"; then
+            return 0
+        fi
+        if [[ "${file}" == *.age ]] &&
+            host_query jq -e '.status == "ok"' "${file}.json" >/dev/null 2>&1; then
             return 0
         fi
     done < <(host_query find "${APP_DIR}/backups/db-backup" -type f -size +0 -mmin "-${BACKUP_MAX_AGE_MINUTES}" -print0 2>/dev/null)
@@ -348,17 +364,21 @@ check_backup_freshness() {
         fail "${APP_DIR}/compose.yaml is missing, so database backups cannot be classified; verify a fresh backup and add --skip-backup-check"
     grep -q -- '-db-backup' "${APP_DIR}/compose.yaml" || return 0
 
-    # Every job declared in dccd.backup-jobs needs its own fresh dump.
+    # Every job declared in dccd.backup-jobs needs its own fresh dump. A job
+    # without a DBnn_TYPE is an nfrastack/db-backup v5 job named dbNN.
     jobs="$(sed -n -E "s/.*dccd\.backup-jobs=['\"]?([0-9A-Za-z,]+).*/\1/p" "${APP_DIR}/compose.yaml" | head -n1 | tr ',' ' ')"
     if [ -z "${jobs}" ]; then
         backup_is_fresh ||
-            fail "No completed db-backup dump (non-empty, with a SHA1 sidecar) newer than 48 hours in ${APP_DIR}/backups/db-backup; run a backup or add --skip-backup-check"
+            fail "No completed db-backup dump (non-empty, with a SHA1 or v5 JSON sidecar) newer than 48 hours in ${APP_DIR}/backups/db-backup; run a backup or add --skip-backup-check"
         return 0
     fi
     for job in ${jobs}; do
         prefix="$(backup_job_prefix "${job}")"
-        [ -n "${prefix}" ] ||
-            fail "Cannot determine the DB${job}_TYPE of backup job ${job} in ${APP_DIR}/compose.yaml; verify the backups and add --skip-backup-check"
+        if [ -z "${prefix}" ]; then
+            backup_is_fresh "" "db${job}" ||
+                fail "No completed v5 .age artifact for backup job ${job} (no DB${job}_TYPE, so a JSON sidecar with job db${job} and status ok) newer than 48 hours in ${APP_DIR}/backups/db-backup; run a backup or add --skip-backup-check"
+            continue
+        fi
         backup_is_fresh "${prefix}_" ||
             fail "No completed ${prefix} dump for backup job ${job} (non-empty, with a SHA1 sidecar) newer than 48 hours in ${APP_DIR}/backups/db-backup; run a backup or add --skip-backup-check"
     done

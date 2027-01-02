@@ -157,6 +157,28 @@ YAML
   assert_success
 }
 
+@test "purge matches a v5 job without DBnn_TYPE to a fresh .age artifact whose JSON sidecar names it" {
+  cat >"${APP_PATH}/compose.yaml" <<'YAML'
+services:
+  openclaw-db-backup:
+    image: x
+    labels:
+      - "dccd.backup-jobs=01"
+YAML
+  local dump="${APP_PATH}/backups/db-backup/postgres-db-host-full-20270101-000000.sql.zst.age"
+  printf 'age-encryption.org/v1\n' >"${dump}"
+  printf '{"status":"failed","job":{"name":"db01"}}\n' >"${dump}.json"
+  run_destroy --dry-run --purge openclaw
+  assert_failure 1
+  assert_output --partial "v5 .age artifact for backup job 01"
+  printf '{"status":"ok","job":{"name":"db02"}}\n' >"${dump}.json"
+  run_destroy --dry-run --purge openclaw
+  assert_failure 1
+  printf '{"status":"ok","job":{"name":"db01"}}\n' >"${dump}.json"
+  run_destroy --dry-run --purge openclaw
+  assert_success
+}
+
 @test "purge refuses when run from inside the app directory" {
   cd "${APP_PATH}"
   run_destroy --dry-run --purge openclaw

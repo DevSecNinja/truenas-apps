@@ -365,7 +365,8 @@ handles snapshots differently from the recovery helper above.
     with the dataset. Confirm that the periodic snapshots are replicated and
     that fresh application-level backups exist **before** purging. The helper
     refuses a purge when a `*-db-backup` service has no completed dump
-    (non-empty, newer than 48 hours, with a non-empty sibling `<dump>.sha1`) under
+    (non-empty, newer than 48 hours, with a non-empty sibling `<dump>.sha1`, or
+    for v5 a `.age` artifact whose JSON sidecar reports `status: ok`) under
     `./backups/db-backup`, and when `compose.yaml` is missing so backups cannot
     be classified (override for both: `--skip-backup-check`). It also refuses
     datasets that still have snapshots unless `--recursive` is given, because
@@ -1052,9 +1053,10 @@ database sidecars' 48-hour cleanup policy.
 ## Application-Level Database Backups
 
 The following stateful databases have application-consistent backup sidecars
-in their compose files today. AirTrail, Dawarich, Pocket ID, TREK, and Warehouse use
-`docker.io/nfrastack/db-backup:4.9.2`; the other stacks currently use
-`tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
+in their compose files today. The [Covered Databases](#covered-databases) table
+lists each sidecar's image family: `tiredofit/db-backup` v4, the
+`docker.io/nfrastack/db-backup:4.9.2` compatibility release or the nfrastack
+v5 pilot. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
 point that a raw filesystem snapshot may not guarantee (especially for
 PostgreSQL WAL consistency). **Not every service with an embedded database has
@@ -1071,6 +1073,8 @@ latest run succeeded. Pocket ID, TREK and AirTrail run on svlnas; their
 documented restore evidence is synthetic, not a production restore.
 Warehouse's sidecar is configured for post-merge deployment; its
 [evidence is synthetic](#warehouse-synthetic-restore-evidence), and host
+coverage is not yet verified. Gatus is the nfrastack/db-backup v5 pilot; its
+[evidence is synthetic](services/gatus.md#synthetic-evidence), and host
 coverage is not yet verified. Warehouse's sidecar starts only after
 `warehouse-load` completes successfully, so a failed load skips that
 deployment's backup and the `-B` check reports it as missing or stale. Started
@@ -1083,7 +1087,7 @@ on its own, the sidecar waits up to 15 minutes for the loader's advisory lock
 | AirTrail | PostgreSQL | `airtrail-db-backup` | nfrastack 4.9.2 | GPG | `services/airtrail/backups/db-backup/` |
 | Bitwarden | SQLite | `bitwarden-db-backup` | tiredofit v4 | GPG | `services/bitwarden/backups/db-backup/` |
 | Dawarich | PostgreSQL | `dawarich-db-backup` | nfrastack 4.9.2 | GPG | `services/dawarich/backups/db-backup/` |
-| Gatus | PostgreSQL | `gatus-db-backup` | tiredofit v4 | GPG | `services/gatus/backups/db-backup/` |
+| Gatus | PostgreSQL | `gatus-db-backup` | nfrastack 5.2.2 | AGE (post-quantum) | `services/gatus/backups/db-backup/` |
 | Home Assistant | SQLite | `home-assistant-db-backup` | tiredofit v4 | GPG | `services/home-assistant/backups/db-backup/` |
 | Immich | PostgreSQL | `immich-db-backup` | tiredofit v4 | GPG | `services/immich/backups/db-backup/` |
 | Karakeep | SQLite | `karakeep-db-backup` | tiredofit v4 | GPG | `services/karakeep/backups/db-backup/` |
@@ -1218,8 +1222,44 @@ approve a v5 migration.
 
 ### db-backup v5 Image Review
 
-Reviewed **2026-12-20**. No service runs v5 yet. The only v5 user is the CI
-restore test, `scripts/gha-backup-restore-test-v5.sh`, pinned to
+No service runs v5 on a host yet. The Gatus pilot is configured on
+`docker.io/nfrastack/db-backup:5.2.2@sha256:fe54b1c114a108b792f4f63c15e4b2c986d73800c06e7cc2b072ebf41b994ec6`
+pending the digest soak and the owner's merge. The CI restore test,
+`scripts/gha-backup-restore-test-v5.sh`, uses the same pin.
+
+#### db-backup 5.2.2 Review
+
+Reviewed **2027-01-01**.
+
+| Item | Result |
+| - | - |
+| Image | Created 2026-12-21T15:14:37Z; Docker Hub tag pushed 2026-12-21 15:15:33 UTC; GitHub release published 2026-12-21T15:15:46Z |
+| Scan | Trivy 0.77.0 (vulnerability DB updated 2026-12-31 07:08 UTC), `--image-src remote`, linux/amd64, HIGH/CRITICAL; saved JSON SHA256 `c3b640e5c785744a3bae5f3f238a2879044dcf150a59e9ccf5c6fb5142311dfe` |
+| Alpine 3.24.4 | 0 HIGH, 0 CRITICAL. The 5.2.0 findings are fixed: `busybox`, `busybox-binsh` and `ssl_client` 1.37.0-r35 (CVE-2026-124747, CVE-2026-38754); `krb5-libs` 1.22.5-r0 (CVE-2026-137717) |
+| Go binaries | `/app/dbb`, `age`, `mts`, `yq`: no HIGH/CRITICAL findings |
+| Below the gate | The bundled `age` carries golang.org/x/crypto v0.55.0: 2 MEDIUM (CVE-2026-56855 and CVE-2026-78662, `x/crypto/ssh` denial of service, fixed in 0.56.0) and GO-2026-5932 (unknown severity, the unmaintained `x/crypto/openpgp` package). The sidecar never uses SSH or OpenPGP and has no inbound network exposure; no exception is needed or approved |
+| Maintenance | **Partial (medium confidence).** 5.2.1 and 5.2.2 shipped within 8 days of 5.2.0; nfrastack/db-backup#616 and #617 were fixed and closed on 2026-12-21, the day 5.2.1 shipped; 5.2.2 shipped rebuilt Alpine packages that clear the 5.2.0 HIGH findings |
+| Support policy | Unchanged: upstream fixes only the latest release ([SECURITY.md](https://github.com/nfrastack/db-backup/blob/5.0.11/SECURITY.md)) |
+| Digest soak | 14-day soak ends **2027-01-04 15:15 UTC**; no waiver requested. The pilot PR stays a draft until then. The [5.2.0 soak waiver](#db-backup-520-soak-waiver) does not apply to 5.2.2 |
+
+**Decision:** 5.2.2 clears the vulnerability gate for the Gatus pilot and is
+the CI restore-test pin. No vulnerability exception is needed. Rollout waits
+only for the soak and the owner's merge.
+
+**Synthetic evidence (local Podman, 2027-01-01, throwaway post-quantum key):**
+
+- `scripts/gha-backup-restore-test-v5.sh` passed on 5.2.2 without
+    `DBBACKUP_HOME` under rootful Podman: the PostgreSQL scenario (non-root
+    UID 1000, wrong password exits `1`) and the concurrent-write consistency
+    scenario.
+- SQLite runs in CI only.
+- The Gatus pilot's end-to-end run is recorded in the
+    [Gatus README](services/gatus.md#synthetic-evidence).
+
+#### db-backup 5.2.0 Review
+
+Reviewed **2026-12-20**, superseded by the
+[5.2.2 review](#db-backup-522-review). 5.2.0 was the CI restore-test pin:
 `docker.io/nfrastack/db-backup:5.2.0@sha256:947ca860df6379ea85863985c0e3c10b66ac37fb08d81b37cd47244f782c8c54`.
 
 | Item | Result |
@@ -1233,10 +1273,11 @@ restore test, `scripts/gha-backup-restore-test-v5.sh`, pinned to
 | Support policy | Upstream fixes only the latest release ([SECURITY.md](https://github.com/nfrastack/db-backup/blob/5.0.11/SECURITY.md)) |
 | Digest soak | 14-day soak would end **2026-12-27**; waived by the owner on 2026-12-22 for this digest only (see [Soak waiver](#db-backup-520-soak-waiver)) |
 
-**Decision:** 5.2.0 is adopted only as the CI restore-test pin. It does not
-clear production rollout. The 7 fixable HIGH Alpine findings gate the Gatus
-pilot until upstream ships a rebuilt image or the owner accepts a reviewed
-exception. No exception is approved here.
+**Decision (2026-12-20, superseded):** 5.2.0 was adopted only as the CI
+restore-test pin and did not clear production rollout. Its 7 fixable HIGH
+Alpine findings gated the Gatus pilot until upstream shipped a rebuilt image.
+5.2.2 fixes them (see the [5.2.2 review](#db-backup-522-review)). No exception
+was approved.
 
 #### db-backup 5.2.0 Soak Waiver
 
@@ -1248,9 +1289,9 @@ for quite a few days." It covers exactly this digest:
 docker.io/nfrastack/db-backup:5.2.0@sha256:947ca860df6379ea85863985c0e3c10b66ac37fb08d81b37cd47244f782c8c54
 ```
 
-The waiver covers only the soak. It does not clear the vulnerability gate or
-the Gatus pilot rollout above. It does not apply to other digests or later
-updates, which soak as normal.
+The waiver covers only the soak. It did not clear the vulnerability gate or
+the Gatus pilot rollout. It does not apply to other digests or later updates,
+including 5.2.2, which soak as normal.
 
 **Synthetic evidence (local Podman, 2026-12-20, throwaway post-quantum key):**
 
@@ -1262,11 +1303,12 @@ updates, which soak as normal.
 - A wrong-password run exited `1` with `status=failed`.
 - SQLite runs in CI only.
 
-**Host evidence:** none. 5.2.0 has not run on a TrueNAS host.
+**Host evidence:** none. Neither 5.2.0 nor 5.2.2 has run on a TrueNAS host.
 
-`dccd.sh -B` needs no change for 5.2.0 or post-quantum recipients. Its log
-patterns match the 5.2.0 records, which add `status=starting` and
-`status=finished` lines. Its artifact check compares sidecar recipients to
+`dccd.sh -B` needs no change for 5.2.0, 5.2.2 or post-quantum recipients. Its
+log patterns match the 5.2.0 and 5.2.2 records, which use the same format; the
+check ignores their added `status=starting` and `status=finished` lines. Its
+artifact check compares sidecar recipients to
 `DB_BACKUP_AGE_RECIPIENT*` by plain string comparison. A unit test covers two
 1959-character post-quantum recipients with 5.2.0 log records.
 
@@ -1394,28 +1436,40 @@ checks alone proves that an artifact decrypts or restores successfully.
     nfrastack/db-backup 5.2.0 or later. Older releases fail every backup at the
     encrypt stage with `age: parse recipient ...: invalid type "age1pq"`.
     One job can't mix post-quantum and classic recipients. Every
-    `DB_BACKUP_AGE_RECIPIENT*` value, including a break-glass key, must be
-    post-quantum. Generate keys with the mise-pinned `age-keygen -pq`.
+    `DB_BACKUP_AGE_RECIPIENT*` value, including any future break-glass key,
+    must be post-quantum. Generate keys with the mise-pinned `age-keygen -pq`.
     Restoring needs age 1.3 or later wherever the identity is used.
+    The recipients live in `services/shared/env/db-backup.env`, a plain-text,
+    git-tracked file. They are public keys that can only encrypt, so they are
+    not in SOPS. Every v5 sidecar's `db-backup.yml` must list every
+    `DB_BACKUP_AGE_RECIPIENT*` entry in that file, or `dccd.sh -B` fails its
+    artifacts. The current owner identity is held in 1Password only, with no
+    break-glass key. The owner accepted this on 2027-01-01: "No need to make a
+    break the glass."
 
 <!-- dprint-ignore -->
-!!! warning "Set `DBBACKUP_HOME` for non-root db-backup 5.2.0 sidecars"
+!!! warning "Set `DBBACKUP_HOME` only on non-root db-backup 5.2.0 sidecars"
     5.2.0 opens an execution journal in a state directory. It resolves that
     directory from the config value, then `DBBACKUP_HOME`, then `/var/lib/dbb`
     if writable, else `$HOME/.local/state/dbb`. A sidecar that runs the backup
     as a non-root `DBBACKUP_USER` keeps `HOME=/root`, so the run fails with
     `create state directory: mkdir /root/.local: permission denied` and
-    `msg="execution journal open failed"`, then exits `1`. Set
-    `DBBACKUP_HOME` to a path every backup identity can write. The CI restore
-    test uses `/tmp/dbb`. A read-only container needs that path on a tmpfs.
-    `journal.enabled: false` is not a workaround: it panics with a nil pointer
-    in `journal.(*Store).RecordStartup`. See the upstream
+    `msg="execution journal open failed"`, then exits `1`. On 5.2.0, set
+    `DBBACKUP_HOME` to a path every backup identity can write.
+    `journal.enabled: false` is not a workaround there: it panics with a nil
+    pointer in `journal.(*Store).RecordStartup`. See the upstream
     [state directory resolution](https://github.com/nfrastack/db-backup/blob/5.2.0/src/internal/config/config.go)
     and the upstream reports for the
     [non-root failure (nfrastack/db-backup#616)](https://github.com/nfrastack/db-backup/issues/616)
     and the
     [`journal.enabled: false` panic (nfrastack/db-backup#617)](https://github.com/nfrastack/db-backup/issues/617).
-    Remove `DBBACKUP_HOME` only after a release fixes #616.
+    5.2.1 fixed both; the issues were closed on 2026-12-21. Since 5.2.1 the
+    image entrypoint exports `DBBACKUP_HOME` from `STATE_PATH` (default
+    `/backup/.dbb`), so in one-shot manual mode a value set in the compose
+    file is overridden. Don't set `DBBACKUP_HOME` on 5.2.1 or later. The
+    journal and state (`dbb.db`, `stats.json`) live in `<backup dir>/.dbb`.
+    5.2.2 adds a temporary-directory or in-memory fallback for read-only
+    containers. The CI restore test no longer sets `DBBACKUP_HOME`.
 
 If any check fails, `dccd.sh` fails. The failed run is reported to the Gatus
 `docker-compose-cd` endpoint, which alerts on the first failed run and
@@ -1531,13 +1585,16 @@ generic procedure.
     ls services/immich/backups/db-backup/
     ```
 
-2. Decrypt with GPG using `DB_ENC_PASSPHRASE`, then decompress the dump:
+2. Decrypt, then decompress the dump:
     - **Dawarich nfrastack 4.9.2 and tiredofit v4 PostgreSQL/SQLite backups:**
         GPG-encrypted and zstd-compressed.
     - **MongoDB backups:** GPG-encrypted and gzip-compressed because the sidecar
         invokes `mongodump --gzip`.
+    - **nfrastack v5 backups:** AGE-encrypted (`*.sql.zst.age`) and
+        zstd-compressed, with SHA1 checksums in a `.json` sidecar.
 
-    The following commands apply to the GPG-encrypted backups:
+    The following commands apply to the GPG-encrypted backups, using
+    `DB_ENC_PASSPHRASE`:
 
     ```sh
     # PostgreSQL / SQLite — *.zst.gpg
@@ -1552,6 +1609,23 @@ generic procedure.
       --decrypt mongo_unifi_unifi_20260411-020000.archive.gz.gpg
     gunzip mongo_unifi_unifi_20260411-020000.archive.gz
     ```
+
+    Decrypt v5 backups with the owner's identity on a trusted machine, never
+    on the host, using age 1.3 or later. Check both SHA1 values against the
+    `.json` sidecar, then delete the identity file:
+
+    ```sh
+    # nfrastack v5: *.sql.zst.age
+    mise exec age@1.4.0 -- age -d -i <identity file> \
+      -o postgres-gatus-gatus_db-full-20270105-020000.sql.zst \
+      postgres-gatus-gatus_db-full-20270105-020000.sql.zst.age
+    sha1sum postgres-gatus-gatus_db-full-20270105-020000.sql.zst  # checksums.compressed_sha1
+    zstd -d postgres-gatus-gatus_db-full-20270105-020000.sql.zst
+    sha1sum postgres-gatus-gatus_db-full-20270105-020000.sql      # checksums.uncompressed_sha1
+    ```
+
+    The PostgreSQL restore in step 3 applies: a v5 PostgreSQL dump, such as
+    Gatus's, is plain-text `pg_dump` SQL.
 
 3. Restore — the procedure depends on the database engine:
 
