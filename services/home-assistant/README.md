@@ -30,9 +30,26 @@ The `openclaw-home-assistant` network is `internal: true`, owned by `_bootstrap`
 - **Dedicated user**: OpenClaw must use a non-admin Home Assistant user (`openclaw`, created by `scripts/openclaw-ha-token.sh`) with its own long-lived access token. The token carries that user's permissions, and Home Assistant has no per-entity read-only role.
 - **Entity allowlist**: only entities exposed to Assist (Settings > Voice assistants > Expose) are visible to the MCP server. Keep the list small.
 - **Production guard**: the production Home Assistant on VLAN50 must stay unreachable from OpenClaw. OpenClaw keeps routed egress through its non-internal `openclaw-frontend` bridge, so the internal network does not block VLAN50 by itself. A verified router or UniFi firewall block is a prerequisite, which this repository cannot enforce.
-- **No configuration change**: the `trusted_proxies` range in `configuration.yaml` already covers the Docker bridge.
+- **No trusted-proxy entry for OpenClaw**: OpenClaw calls Home Assistant directly and sends no `X-Forwarded-For`, so it is not a proxy and must not be listed as one (see [Reverse Proxy Trust](#reverse-proxy-trust)).
 
 See [OpenClaw: Home Assistant Access](openclaw.md#home-assistant-access-read-only) for the MCP server settings, agent configuration, and setup steps.
+
+### Reverse Proxy Trust
+
+Home Assistant uses the client IP for failed-login tracking, IP bans and trusted networks, so it must trust `X-Forwarded-For` only from Traefik. `home-assistant-frontend` is pinned to `172.30.100.232/29` (dynamic range `172.30.100.232/30`), and Traefik has the static `172.30.100.238` on it.
+
+Since Home Assistant 2026.8 the setting lives in the UI, not in `configuration.yaml` (the YAML `http:` block is deprecated and stops working in 2027.2). The template keeps the old block commented out for reference, and this repository does not write Home Assistant's UI settings. The owner sets it in **Settings > System > Network > HTTP server**. Home Assistant restarts to apply each change, and after it restarts the **Confirm new HTTP server configuration** dialog must be confirmed within five minutes, or it reverts to the previous settings. This stack publishes no direct port, so add the new address before the network changes and narrow the list afterwards:
+
+1. Before deploying the pinned network, check the trusted proxies. Unless an entry already covers `172.30.100.238` (the broad `172.16.0.0/12` does), add `172.30.100.238` alongside the existing entries and select **Confirm** after the restart. Otherwise Home Assistant rejects Traefik's forwarded requests from its new address with HTTP 400 once the network is recreated.
+2. Deploy the pinned network, then reload `https://home-assistant.${DOMAINNAME}` and confirm it loads.
+3. Keep **Use X-Forwarded-For** on and set the trusted proxies to exactly `172.30.100.238`. Remove Traefik's old address and any `172.16.0.0/12` entry, which trusts every Docker bridge.
+4. After the restart, reload the page and select **Confirm** in the **Confirm new HTTP server configuration** dialog. Without it, Home Assistant rolls back to the previous proxy trust after five minutes, including any broad range.
+5. Make one failed login from a private browser window. The "Login attempt failed" notification must name your real client IP, not `172.30.100.238`.
+6. Check that OpenClaw's MCP calls still work (see [OpenClaw: Home Assistant Access](openclaw.md#home-assistant-access-read-only)).
+
+If the URL returns HTTP 400 because Traefik's address is not trusted, reach Home Assistant without Traefik through an SSH tunnel to the TrueNAS host. Find its address with `sudo docker inspect -f '{{(index .NetworkSettings.Networks "home-assistant-frontend").IPAddress}}' home-assistant`, run `ssh -L 8123:<address>:8123 svlnas`, and open `http://localhost:8123`. The tunnelled request carries no `X-Forwarded-For`, so Home Assistant accepts it. Fix the trusted proxies there, then confirm the change through the tunnel.
+
+Keep the subnet, Traefik's `ipv4_address` and the UI value in step.
 
 ### s6-overlay Exceptions
 

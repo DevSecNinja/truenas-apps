@@ -1107,7 +1107,7 @@ flowchart LR
 - **Direct container path**: OpenClaw calls `http://home-assistant:8123/api/mcp`. The Traefik hostname path was rejected: the Home Assistant router uses `chain-no-auth-home-assistant`, Home Assistant does its own authentication, and a hostname path adds a DNS and TLS hop and a wider path.
 - **Not `iot-backend`**: joining it would expose Mosquitto, ESPHome, Frigate, and wmbusmeters to OpenClaw.
 - **Production Home Assistant must stay out of reach**: the production instance on VLAN50 must never be reachable from OpenClaw. The compose files add no macvlan, no host route, and no `extra_hosts` or DNS entry for it, but OpenClaw keeps routed egress through its non-internal `openclaw-frontend` bridge, so the internal network does not block VLAN50 by itself. A verified router or UniFi firewall block is a prerequisite (see below).
-- **No Home Assistant config change**: the `trusted_proxies` range already covers the Docker bridge.
+- **No trusted-proxy entry**: OpenClaw connects directly and sends no `X-Forwarded-For`, so Home Assistant must not list it as a proxy. Home Assistant trusts only Traefik (see [Home Assistant: Reverse Proxy Trust](home-assistant.md#reverse-proxy-trust)).
 
 <!-- dprint-ignore -->
 !!! warning "Router firewall block is a prerequisite"

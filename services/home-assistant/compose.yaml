@@ -204,6 +204,13 @@ networks:
     name: home-assistant-frontend
     enable_ipv6: false
     driver: bridge
+    ipam:
+      # Fixed subnet so Traefik's static address (.238) can be the only trusted
+      # proxy in HA (README "Reverse Proxy Trust"). ip_range keeps dynamic
+      # allocation to .234-.235, so the static address cannot go elsewhere.
+      config:
+        - subnet: 172.30.100.232/29
+          ip_range: 172.30.100.232/30
   iot-backend:
     name: iot-backend
     external: true
