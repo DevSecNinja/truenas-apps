@@ -745,7 +745,7 @@ See [Open Archiver retirement](RETIRED-SERVICES.md#open-archiver).
 ### Stateless Browser Proxies
 
 changedetection.io and Karakeep each use a dedicated Canonical Squid
-`7.2-26.04_edge` proxy using the same approved digest and shared read-only
+`7.2-26.04_stable` proxy using the same approved digest and shared read-only
 `services/shared/config/browser/squid.conf`. Both browser and proxy services
 are active by default in Compose, without profiles. Neither proxy needs a
 dataset, host service account, ownership init, new secret, or database backup.

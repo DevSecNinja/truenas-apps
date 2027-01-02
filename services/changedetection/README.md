@@ -154,7 +154,7 @@ Chrome joins **only**
 - `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`
 
 The dedicated proxy uses the operator-approved, digest-pinned Canonical image
-`docker.io/ubuntu/squid:7.2-26.04_edge`. It mounts
+`docker.io/ubuntu/squid:7.2-26.04_stable`. It mounts
 `../shared/config/browser/squid.conf` read-only and allows only permitted
 public destinations on ports `80`/`443`, with `CONNECT` restricted to `443`.
 Private/reserved destinations and IPv6 transition paths are filtered by the
