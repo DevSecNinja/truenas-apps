@@ -91,6 +91,8 @@ scrape_configs:
           instance: vector-syslog
   # Vector's own pipeline metrics (internal_metrics): events in and out,
   # discarded and failed events, buffer fill and source errors, per component.
+  # Also per-container CPU and memory (docker_cgroup_*) and the
+  # docker_container_info metric that names them.
   - job_name: vector
     static_configs:
       - targets:

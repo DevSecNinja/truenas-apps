@@ -3,6 +3,8 @@
 [Vector](https://vector.dev/) log collector for svlnas. It ships the Docker
 container logs of every svlnas container, the svlnas systemd journal and the
 TrueNAS middleware and audit logs to the local [VictoriaLogs](victoria.md).
+`vector` also serves per-container CPU and memory metrics to
+[vmagent](vmagent.md); see [Container Metrics](#container-metrics).
 Grafana Alloy and Grafana Cloud are retired
 ([#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765)); svlazext
 ships no logs while the VM is offline. Tracked in
@@ -52,8 +54,8 @@ logs), [#1609](https://github.com/DevSecNinja/truenas-apps/issues/1609)
 
 - `services/vector/compose.yaml`: init, Vector, its Docker socket proxy,
     `vector-journal` and `vector-syslog`.
-- `services/vector/config/vector.yaml`: the Docker log pipeline, mounted
-    read-only.
+- `services/vector/config/vector.yaml`: the Docker log pipeline and the
+    container metrics, mounted read-only.
 - `services/vector/config/journal.yaml`: the journal pipeline, mounted
     read-only.
 - `services/vector/config/syslog.yaml`: the TrueNAS syslog pipeline, mounted
@@ -64,6 +66,7 @@ logs), [#1609](https://github.com/DevSecNinja/truenas-apps/issues/1609)
     Vector's push path.
 - `tests/vector/config.bats`, `tests/vector/e2e/` (`helpers.bash`,
     `pipeline.bats`, `replay.bats`), `tests/vector/docker.vector-test.yaml`,
+    `tests/vector/containers.vector-test.yaml`,
     `tests/vector/journal.vector-test.yaml` and
     `tests/vector/syslog.vector-test.yaml`: see [Tests](#tests).
 
@@ -97,6 +100,7 @@ flowchart TD
     Init -->|completed successfully| Journal["vector-journal :8686"]
     Init -->|completed successfully| Syslog["vector-syslog :8686, :5514"]
     Proxy["vector-docker-proxy (read-only socket)"] -->|healthy| Vector
+    Cgroups["host cgroup tree, read-only"] --> Vector
     Host["host journal, read-only"] --> Journal
     TrueNAS["TrueNAS syslog-ng"] -->|"TCP 127.0.0.1:5514"| Syslog
     Traefik["Traefik monitoring entrypoint"] -->|"GET /health"| Vector
@@ -116,7 +120,7 @@ All image references are digest-pinned in `compose.yaml`.
 
 | Container | Image | Role |
 | - | - | - |
-| `vector` | `dhi.io/vector:0.64.0-debian13` | Docker Hardened Image (multi-arch index, `linux/amd64` and `linux/arm64`); runs as `3146:3146`; reads Docker logs through the proxy and pushes them to `victoria-logs:9428`; serves its [pipeline metrics](#pipeline-metrics) on `:9598` (not published) |
+| `vector` | `dhi.io/vector:0.64.0-debian13` | Docker Hardened Image (multi-arch index, `linux/amd64` and `linux/arm64`); runs as `3146:3146`; reads Docker logs through the proxy and pushes them to `victoria-logs:9428`; reads the host's cgroup tree read-only; serves its [pipeline metrics](#pipeline-metrics) and the per-container CPU and memory of [Container Metrics](#container-metrics) on `:9598` (not published) |
 | `vector-docker-proxy` | `docker.io/linuxserver/socket-proxy:version-3.4.9-r0` | Read-only Docker API on the internal `vector-backend` network |
 | `vector-init` | `docker.io/library/busybox:1.38.0` | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/vector`, `./data/vector-journal` and `./data/vector-syslog` as `3146:3146` |
 | `vector-journal` | `docker.io/timberio/vector:0.64.0-debian` | Upstream Debian image (multi-arch index) with `journalctl`; runs as `3146:3146` with the supplementary group `102` (`systemd-journal` on svlnas); reads the host journal read-only and pushes it to `victoria-logs:9428`; serves its [pipeline metrics](#pipeline-metrics) on `:9598` (not published) |
@@ -139,7 +143,7 @@ filesystem with a `/run` tmpfs, a memory limit and `pids_limit: 100`. It mounts
 | Variable | Value | Reason |
 | - | - | - |
 | `ALLOW_LOGS` | `1` | `docker_logs` reads `/containers/{id}/logs`; socket-proxy 3.4.3+ needs it |
-| `CONTAINERS` | `1` | List and inspect containers |
+| `CONTAINERS` | `1` | List and inspect containers; the `container_list` source of [Container Metrics](#container-metrics) uses the same list |
 | `EVENTS` | `1` | Follow container start and stop events |
 | `INFO` | `1` | Docker engine info at source start-up |
 | `PING` | `1` | The proxy's own health check |
@@ -197,16 +201,19 @@ over `victoria-backend`. See the
 | `./data/vector-journal` | `/var/lib/vector` in `vector-journal` | Read-write | `3146:3146` |
 | `./data/vector-syslog` | `/var/lib/vector` in `vector-syslog` | Read-write | `3146:3146` |
 | `/etc/machine-id` | `/etc/machine-id` in `vector-journal` | Read-only | Host |
+| `/sys/fs/cgroup` | `/host/sys/fs/cgroup` in `vector` | Read-only | Host; stat files world-readable |
 | `/var/log/journal` | `/var/log/journal` in `vector-journal` | Read-only | Host; files `0640` `root:systemd-journal` |
 
 `./data/vector-journal` holds the journal reader's cursor checkpoint and the
 sink's disk buffer. `./data/vector-syslog` holds only the sink's disk buffer.
-`vector-syslog` mounts neither the journal nor the Docker socket.
+`vector-syslog` mounts neither the journal nor the Docker socket. `vector`
+reads the host's cgroup v2 tree for [Container Metrics](#container-metrics);
+`SYSFS_ROOT=/host/sys` points Vector's `host_metrics` source at the mount.
 
 ## Pipeline and Filters
 
 `config/vector.yaml` defines the Docker log pipeline, which runs in `vector`.
-The labels, the opt-out drop and the warehouse drop match the retired Alloy
+It also defines the [container metrics](#container-metrics). The labels, the opt-out drop and the warehouse drop match the retired Alloy
 Docker pipeline. The journal pipeline in `config/journal.yaml` runs in
 `vector-journal`; see [Journal Pipeline](#journal-pipeline). The TrueNAS
 syslog pipeline in `config/syslog.yaml` runs in `vector-syslog`; see
@@ -593,7 +600,7 @@ VictoriaMetrics. `config/vector.yaml` and `config/journal.yaml` each add:
 | Component | Type | What it does |
 | - | - | - |
 | `self_metrics` | `internal_metrics` | Vector's own metrics, every 15 seconds (`scrape_interval_secs: 15`). `tags.host_key: ""` adds no `host` tag; vmagent's external label `host=svlnas` names the host |
-| `self_metrics_exporter` | `prometheus_exporter` | Serves only `self_metrics` on `0.0.0.0:9598`. Not published; vmagent scrapes it as job `vector` or `vector-journal` over `victoria-backend` (see [vmagent](vmagent.md#scrape-jobs)) |
+| `self_metrics_exporter` | `prometheus_exporter` | Serves `self_metrics` on `0.0.0.0:9598`; in `vector` it also serves `container_usage` and `container_info` (see [Container Metrics](#container-metrics)). Not published; vmagent scrapes it as job `vector` or `vector-journal` over `victoria-backend` (see [vmagent](vmagent.md#scrape-jobs)) |
 
 The VictoriaLogs sink does not take `self_metrics`. Every series carries
 `component_id`, `component_kind` and `component_type`. Useful series:
@@ -626,7 +633,10 @@ DHI image. `vector validate --no-environment` passed for `config/vector.yaml`
 and, with the `0.64.0-debian` image, for `config/journal.yaml`. A live run of
 `config/vector.yaml` against 16 local containers served about 1,160 series on
 `:9598`, about 990 of them histogram buckets, with no `host` label.
-`container_name` appeared only on the two received-events metrics.
+`container_name` appeared only on the two received-events metrics. That run
+predates the [container metrics](#container-metrics): their components add
+their own internal series, and each running container adds its usage and
+info series.
 
 `vector-syslog` has no `self_metrics`. It keeps its own `freshness` exporter
 with two tagless counters; see
@@ -634,6 +644,99 @@ with two tagless counters; see
 
 The change needs no network change and no new image. The config hash
 recreates `vector` and `vector-journal`.
+
+### Container Metrics
+
+`vector` also exports CPU and memory usage per container, as a trial. It
+reads the host's cgroup v2 tree through the read-only mount at
+`/host/sys/fs/cgroup` and names each container from the Docker container list,
+which it fetches through the existing read-only proxy. This adds no
+container, port, Docker API permission or vmagent job: the proxy already
+allows `CONTAINERS=1` for `docker_logs`, and the series share the
+`self_metrics_exporter` on `:9598` that vmagent scrapes as job `vector`.
+
+```mermaid
+flowchart LR
+    Cg["host cgroup tree, read-only"] --> Src["containers (host_metrics)"]
+    Src --> Usage["container_usage (remap)"]
+    Proxy["vector-docker-proxy"] --> List["container_list (http_client)"]
+    List --> Names["container_names (remap)"]
+    Names --> Info["container_info (log_to_metric)"]
+    Usage --> Exp["self_metrics_exporter :9598"]
+    Info --> Exp
+    VMA["vmagent"] -->|"scrape"| Exp
+```
+
+| Component | Type | What it does |
+| - | - | - |
+| `containers` | `host_metrics` | Only the `cgroups` collector, `namespace: docker`, every 30 seconds (`scrape_interval_secs: 30`). Reads the cgroups below `base: docker` to `levels: 2` and includes only `docker/*` |
+| `container_list` | `http_client` | `GET http://vector-docker-proxy:2375/containers/json` every 30 seconds; the JSON array becomes one event per running container |
+| `container_usage` | `remap` | Keeps only `cgroup_cpu_usage_seconds_total` and `cgroup_memory_current_bytes` of the cgroups named `docker/<64-hex ID>` and replaces all tags with `container_id`. The other cgroup metrics, the `docker` parent and any other cgroup are dropped (`drop_on_abort: true`) |
+| `container_names` | `remap` | Keeps only the ID, the first name without the leading `/` and the `com.docker.compose.project` and `com.docker.compose.service` labels. The rest of the listing, such as other labels, mounts and ports, is dropped, and so is an entry without a full container ID |
+| `container_info` | `log_to_metric` | One gauge `docker_container_info` with the value 1 per running container, tagged `container_id`, `container`, `compose_project` and `compose_service` |
+
+| Series | Kind | Shows |
+| - | - | - |
+| `docker_cgroup_cpu_usage_seconds_total{container_id}` | Counter | CPU time the container used, in seconds, user and system together |
+| `docker_cgroup_memory_current_bytes{container_id}` | Gauge | The cgroup's `memory.current`. It includes page cache, so it is higher than the RSS |
+| `docker_container_info{container_id, container, compose_project, compose_service}` | Gauge, always 1 | The name and Compose labels of each running container ID; both Compose labels are empty for a container started without Compose |
+
+vmagent adds `job="vector"`, `instance="vector"` and `host="svlnas"`. The
+collector does not read `memory.max`, so the memory limit is not exported;
+each compose file sets it in `mem_limit`.
+
+Join on `container_id` for the names. CPU cores in use per container, and
+memory per container:
+
+```text
+sum by (container) (rate(docker_cgroup_cpu_usage_seconds_total[5m]) * on (container_id) group_left (container) docker_container_info)
+docker_cgroup_memory_current_bytes * on (container_id) group_left (container) docker_container_info
+```
+
+| Choice | Reason |
+| - | - |
+| Names in a separate info metric, not a label on each series | The cgroup metrics carry only the cgroup path, which holds the container ID. The info metric is the standard Prometheus join pattern, needs no state in Vector (no enrichment table, no start-up race) and reuses the existing read-only proxy |
+| Names from the container list, not from `docker_logs` events | Quiet containers and containers with the logging driver `none` never produce a log event, so they would have no name |
+| Collection every 30 seconds while vmagent scrapes every 60 | The exporter expires a series that was not updated within its 60-second flush period. Collecting at 30 seconds keeps every live series present at each scrape. A removed container disappears from the exporter within about a minute |
+
+<!-- dprint-ignore -->
+!!! warning "Docker cgroup driver"
+    Docker on svlnas uses the `cgroupfs` driver on cgroup v2, so each
+    container is the cgroup `docker/<64-hex ID>`; there is no
+    `system.slice/docker-<ID>.scope` on this host. The kernel logs these
+    paths, for example "fork rejected by pids controller in /docker/838ea88c..."
+    in the svlnas journal in VictoriaLogs on 2026-12-28. If Docker switches to the `systemd`
+    driver, the `docker/*` include no longer matches and the series disappear
+    without an error. Change `cgroups.base`, the include pattern and the
+    `container_usage` regex together with such a switch.
+
+**Exposure.** The mount is read-only. The cgroup stat files are
+world-readable, so UID 3146 reads them without extra capabilities. Vector
+gains visibility into per-container CPU and memory usage only.
+`container_names` keeps only the ID, the name and the two Compose labels of
+each listing entry before anything leaves Vector.
+
+**Cost.** Each running container adds three series: CPU, memory and info.
+Each new Vector component also adds roughly 120 to 180 of Vector's own
+`internal_metrics` series on `:9598`, mostly histogram buckets that rarely
+change, and vmagent stores those too. See
+[Container Metrics Trial](#container-metrics-trial) for the checks after
+rollout.
+
+**Measured cost.** Measured on 2027-01-02 with Vector 0.64.0 under rootless
+Podman against 103 running containers, each logging a line every 2 seconds,
+compared with the Docker log pipeline alone (two rounds of 10 minutes each):
+
+| Measure | Without | With | Change |
+| - | - | - | - |
+| Vector CPU, share of one core | 2.4 to 3.1% | 3.2% | About +0.5 points, inside the run-to-run spread |
+| Vector RSS, mean | 125 MiB | 139 MiB | +14 MiB, about 4.5 MiB of it from the cgroup reads and the rest from the container list |
+| Series on `:9598` | 1,469 | 2,470 | +1,001: 309 container series and 692 of Vector's own |
+
+At vmagent's 60-second interval that is about 1,000 more samples a minute,
+or 1.44 million a day. At the 0.16 bytes per sample VictoriaMetrics used on
+svlnas that day, that is about 230 KB of storage a day. The socket proxy's
+CPU did not change.
 
 ### Restarts and Gaps
 
@@ -915,11 +1018,12 @@ for the normal 14 days.
 
 | Test | What it checks |
 | - | - |
-| `tests/vector/config.bats` | Offline static checks, 14 tests: hardening (only `vector-syslog` publishes a port, and only on loopback), digest-pinned images (`vector-syslog` on the same digest as `vector`), the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), `vector-journal` (its mounts, the `systemd-journal` group, a real health check, its config and the `vector-init` chown of all three data directories), `journal_filter` (the sudo, `runenv`/`submitenv`, secret-assignment, SQL-client and `docker`/`podman` drops are still in the condition, and the kernel churn drop is limited to `identifier=kernel` and anchored to the whole message), `vector-syslog` (only its config and buffer, its networks, the syslog source, the program allowlist without `sudo` or `TNAUDIT_SYSTEM`, and its sink), the freshness exporter (one tagless counter fed from the source before the filter, served on `0.0.0.0:9598`, not published, with expiry disabled (`flush_period_secs: 0`), and scraped by the vmagent job `vector-syslog` over `victoria-backend`), the audit allowlist (only `TNAUDIT_MIDDLEWARE` and `TNAUDIT_SMB` parsed with `parse_json`, nothing merged wholesale, rejected records dropped, passed through the `truenas_audit_rejects` filter and counted by a tagless `truenas_audit_rejected` counter that the exporter also serves), the pipeline metrics of `vector` and `vector-journal` (an `internal_metrics` source with an empty `host_key`, an exporter on `0.0.0.0:9598` with `self_metrics` as its input, a VictoriaLogs sink that does not take `self_metrics`, no published port, `victoria-backend` membership and the vmagent jobs `vector` and `vector-journal`), networks, replays deduplicated before the sink (with the proxy timeouts), the Gatus monitors of `vector`, `vector-journal` and `vector-syslog`, and the `alloy.logs=false` label on every service with `logging.driver: none` |
+| `tests/vector/config.bats` | Offline static checks, 15 tests: hardening (only `vector-syslog` publishes a port, and only on loopback), digest-pinned images (`vector-syslog` on the same digest as `vector`), the UID from `truenas-apps.json` (`vector` mounts only its config, its buffer and the cgroup tree), only the proxy sees the Docker socket (read-only, `POST=0`), `vector-journal` (its mounts, the `systemd-journal` group, a real health check, its config and the `vector-init` chown of all three data directories), `journal_filter` (the sudo, `runenv`/`submitenv`, secret-assignment, SQL-client and `docker`/`podman` drops are still in the condition, and the kernel churn drop is limited to `identifier=kernel` and anchored to the whole message), `vector-syslog` (only its config and buffer, its networks, the syslog source, the program allowlist without `sudo` or `TNAUDIT_SYSTEM`, and its sink), the freshness exporter (one tagless counter fed from the source before the filter, served on `0.0.0.0:9598`, not published, with expiry disabled (`flush_period_secs: 0`), and scraped by the vmagent job `vector-syslog` over `victoria-backend`), the audit allowlist (only `TNAUDIT_MIDDLEWARE` and `TNAUDIT_SMB` parsed with `parse_json`, nothing merged wholesale, rejected records dropped, passed through the `truenas_audit_rejects` filter and counted by a tagless `truenas_audit_rejected` counter that the exporter also serves), the pipeline metrics of `vector` and `vector-journal` (an `internal_metrics` source with an empty `host_key`, an exporter on `0.0.0.0:9598` fed by `self_metrics`, plus `container_usage` and `container_info` in `vector`, a VictoriaLogs sink that does not take `self_metrics`, no published port, `victoria-backend` membership and the vmagent jobs `vector` and `vector-journal`), the container metrics (the `containers` source reads only the `docker/*` cgroups through the read-only `/sys/fs/cgroup` mount and `SYSFS_ROOT`, both sources collect more often than the exporter's 60-second flush, the names come from `/containers/json` through the existing proxy, and `container_usage` keeps only the two usage series with a `container_id` tag), networks, replays deduplicated before the sink (with the proxy timeouts), the Gatus monitors of `vector`, `vector-journal` and `vector-syslog`, and the `alloy.logs=false` label on every service with `logging.driver: none` |
 | `tests/vector/e2e/helpers.bash` | Shared by the E2E tests: the pinned test image `VECTOR_TEST_IMAGE` and the opt-in check |
-| `tests/vector/e2e/pipeline.bats` | Opt-in E2E: runs `vector test` with the unit tests below against all three pipelines and expects every case to pass: 14 for `config/vector.yaml`, 16 for `config/journal.yaml` and 45 for `config/syslog.yaml` |
+| `tests/vector/e2e/pipeline.bats` | Opt-in E2E: runs `vector test` with each unit test file below against its config and expects every case to pass: 21 Docker log cases and 8 container metrics cases for `config/vector.yaml`, 16 for `config/journal.yaml` and 45 for `config/syslog.yaml` |
 | `tests/vector/e2e/replay.bats` | Opt-in E2E: runs the real pipeline (sink swapped for stdout) against the real socket proxy image, restarts the proxy and uses a 1-minute HAProxy timeout to force an idle cut, checks that Vector re-watched the streams after the restart and the quiet container again after the idle cut, then checks that every line is shipped exactly once with no gaps. Fails on duplicated lines when `docker_dedupe` is bypassed |
-| `tests/vector/docker.vector-test.yaml` | Vector's own unit tests, 14 cases: labels, the opt-out label, both warehouse project names, the 15-minute replay window and the retry-gap keep, the dedupe key, the Docker and Podman `none`-driver errors as separate cases, the `none`-driver wording from another container (kept) and other Vector errors (kept) |
+| `tests/vector/containers.vector-test.yaml` | Vector's own unit tests for the container metrics, 8 cases: a CPU counter and a memory gauge keep only the `container_id` tag (no `host` or `cgroup`); another cgroup metric, the `docker` parent cgroup and a cgroup that is not a container ID are dropped; a listed container becomes `docker_container_info` with exactly the ID, name and Compose tags, whatever else its listing entry holds; a container without Compose labels keeps its name with empty Compose fields; a listing entry without a full container ID is dropped |
+| `tests/vector/docker.vector-test.yaml` | Vector's own unit tests, 21 cases: labels, the opt-out label, both warehouse project names, the 15-minute replay window and the retry-gap keep, the dedupe key, the Docker and Podman `none`-driver errors as separate cases, the `none`-driver wording from another container (kept), other Vector errors (kept), and the socket-proxy access drop (a 200 dropped; a 403, a 404, a line the pattern does not match, a 200 that ended abnormally, a 200 from a proxy outside the list and an httplog-shaped 200 from another service kept) |
 | `tests/vector/journal.vector-test.yaml` | Vector's own unit tests for the journal pipeline, 16 cases: `unit` and `identifier` for `dccd`, `stdout` and `CRON` lines, both left out when absent, the sudo drop, `runenv` and `submitenv` redaction under another tag, the fail-closed truncated array, the `dccd` secret drop, SQL clients and `docker`/`podman` `exec` or `run`, PAM session noise, kernel veth and bridge-port churn (nine real message shapes), the lines that stay (another kernel line, a veth line with extra text and churn-shaped text from another program), a `storage-report` summary line about the `ix-apps/docker` dataset that the `docker`/`podman` drop must not catch, and the 167-hour limit. With the filter forced to `true`, the 7 drop tests fail |
 | `tests/vector/syslog.vector-test.yaml` | Vector's own unit tests for the TrueNAS syslog pipeline, 45 cases, because `vector test` passes a condition when any output event matches it: the labels and dropped fields; a middleware and an SMB audit record reduced to the allowlisted `audit_*` fields and a summary message (no params, description, `aid`, origin port, share name, session GUID, host or `unix_token`); an "Invalid API key" `AUTHENTICATION` record keeps only the credential type, never the key, `credentials_data` or the error text; one rejection case per allowlist check, each changing one field of a base record that a positive case shows is accepted (a truncated record, no `@cee:` prefix, `svc_data` or `event_data` that is not JSON or not an object, a `svc` that does not match the program, an event name, method, credential type or protocol with other characters, a non-boolean `success`, and an object or number as `user`, `addr`, `sess` or `time`), all dropped, and a rejected record counted while a normal line and an accepted record never reach the reject filter; a failed API-key login on a password session keeps the attempted `API_KEY` type; app lifecycle and zettarepl lines kept, with the `info` fallback; the decoder's `emergency`, `critical` and `warn` severities mapped to `emerg`, `crit` and `warning`; the journal part of the stream dropped (`sshd`, `dccd`, `kernel`, no program); `sudo` and `TNAUDIT_SYSTEM` dropped; `runenv` and `submitenv` redaction; a truncated `runenv` fails closed; a secret assignment, an SQL client and `docker exec` dropped; secret-named JSON keys redacted in a session's nested `credentials_data`, nested `event_data` params (escaped quotes in values), a plain JSON line, a `}` inside a `credentials_data` value and key names with punctuation (`client-secret`, `db.password`, `X-Auth-Token`); an object under a secret-named key fails closed, as do an object and an array under a key with an escaped quote in its name, in plain JSON and in nested `event_data`; an escaped safe pair inside a plain member name and a `\u0077`-style escape (plain, inside `event_data` and in the outer string) fail closed, while a non-ASCII escape such as `\u00e9` is kept. The redaction cases run as `MIDDLEWARE` lines, where the regexes remain the control. With `truenas_filter` forced to `true`, the 25 drop cases fail; without the secret-name redaction, the 5 redaction cases fail; with every audit record accepted, the 17 rejection and counter cases fail. Replacing any single allowlist check with `true` fails exactly its own rejection case. The parse-error checks are the exception: a value that does not parse is null, so the object checks and the `svc` check reject it too |
 
@@ -1135,6 +1239,45 @@ port, account, secret or DNS record, so no DCCD pause is needed.
     - In VMUI, `truenas_syslog_audit_rejected_total` has no series, or does
         not rise.
 
+### Container Metrics Trial
+
+The [container metrics](#container-metrics) change touches only `vector`: its
+config, a read-only mount and one environment variable. It needs no new
+container, port, account, network, Docker API permission or vmagent job, so no
+DCCD pause is needed.
+
+1. The next scheduled DCCD run recreates `vector`.
+2. Post-deploy checks in VMUI (`https://victoria-metrics.${DOMAINNAME}/vmui/`):
+    - `count(docker_container_info)` and
+        `count(docker_cgroup_memory_current_bytes)` are close to the number
+        of running containers (`sudo docker ps -q | wc -l` on svlnas).
+    - `sum(vector_component_errors_total{job="vector", component_id=~"container.*"})`
+        returns nothing or 0.
+3. After 24 hours, check the cost. Vector's `internal_metrics` has no
+    process metrics, so use the container's own cgroup series for Vector's
+    CPU (cores) and memory:
+
+    ```text
+    rate(docker_cgroup_cpu_usage_seconds_total[5m]) * on (container_id) group_left (container) docker_container_info{container="vector"}
+    docker_cgroup_memory_current_bytes * on (container_id) group_left (container) docker_container_info{container="vector"}
+    ```
+
+    Count the new series, and Vector's own internal series next to them:
+
+    ```text
+    count({__name__=~"docker_cgroup_.*|docker_container_info"})
+    count({job="vector", __name__=~"vector_.*"})
+    ```
+
+    The TSDB status API,
+    `/api/v1/status/tsdb?match[]={__name__=~"docker_.*"}`, shows the same
+    series with their label cardinality; the read-only VictoriaMetrics router
+    allows it.
+
+**Rollback:** revert the change. DCCD redeploys `vector` without the
+collector; the series stop and age out of the VictoriaMetrics
+[retention](victoria.md#retention).
+
 ## Roadmap
 
 <!-- dprint-ignore -->
@@ -1172,6 +1315,11 @@ port, account, secret or DNS record, so no DCCD pause is needed.
     [Journal Pipeline](#journal-pipeline)).
 - **Syslog image:** keep `vector-syslog` on the same digest as `vector`;
     `config.bats` checks it.
+- **Docker cgroup driver:** the container metrics depend on Docker's
+    `cgroupfs` driver. After a TrueNAS upgrade, check that
+    `count(docker_container_info)` and
+    `count(docker_cgroup_memory_current_bytes)` still agree; see
+    [Container Metrics](#container-metrics).
 - **TrueNAS upgrades:** the program allowlist in `truenas_filter` must follow
     `ALL_LOG_FILES` in TrueNAS's `middlewared/logger.py`. After a TrueNAS
     upgrade, compare the two and update the allowlist and

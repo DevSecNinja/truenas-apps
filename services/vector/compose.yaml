@@ -2,6 +2,8 @@
 # Vector log collector for this host (issue #1523). Ships Docker container logs
 # to the local VictoriaLogs (victoria stack) over the internal victoria-backend
 # network. Docker is reached only through the read-only vector-docker-proxy.
+# `vector` also reads the host's cgroup tree read-only for per-container CPU
+# and memory metrics, which vmagent scrapes.
 # vector-journal ships the host's systemd journal the same way. Replaces
 # Alloy's Docker log and journal pipelines on svlnas.
 # vector-syslog receives TrueNAS's remote syslog on loopback for the
@@ -72,6 +74,8 @@ services:
       - path: ../shared/env/tz.env
     environment:
       - HOSTNAME_OVERRIDE=svlnas
+      # host_metrics reads cgroups under $SYSFS_ROOT/fs/cgroup.
+      - SYSFS_ROOT=/host/sys
     command:
       - --config
       - /etc/vector/vector.yaml
@@ -93,6 +97,9 @@ services:
     volumes:
       - ./config:/etc/vector:ro
       - ./data/vector:/var/lib/vector
+      # Host cgroup v2 tree for per-container CPU and memory (the
+      # `containers` source). Read-only; the stat files are world-readable.
+      - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
     healthcheck:
       # Distroless image without a shell or probe tools; Gatus probes /health.
       disable: true

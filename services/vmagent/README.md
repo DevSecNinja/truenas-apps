@@ -210,7 +210,10 @@ network holds `gatus-db` and `gatus-docker-proxy`, whose Docker API returns
 container environment variables.
 
 `vector` and `vector-journal` serve Vector's own pipeline metrics; see
-[Vector](vector.md#pipeline-metrics).
+[Vector](vector.md#pipeline-metrics). `vector` also serves per-container CPU
+and memory (`docker_cgroup_cpu_usage_seconds_total`,
+`docker_cgroup_memory_current_bytes`) and the `docker_container_info` metric
+that names them; see [Vector](vector.md#container-metrics).
 
 `vector-syslog` serves one counter, `truenas_syslog_received_lines_total`,
 for the Gatus TrueNAS syslog freshness check; see

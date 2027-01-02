@@ -1,0 +1,155 @@
+---
+# Vector unit tests for the per-container CPU and memory pipeline in
+# services/vector/config/vector.yaml, run by tests/vector/e2e/pipeline.bats
+# with `vector test`. Metric inputs mimic the host_metrics cgroups collector
+# (namespace docker); log inputs are entries of Docker's /containers/json.
+tests:
+  - name: a container's CPU counter keeps only its container ID
+    inputs:
+      - insert_at: container_usage
+        type: metric
+        metric:
+          name: cgroup_cpu_usage_seconds_total
+          namespace: docker
+          kind: absolute
+          counter:
+            value: 12.5
+          tags:
+            cgroup: docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+            collector: cgroups
+            host: vector
+    outputs:
+      - extract_from: container_usage
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.name, "cgroup_cpu_usage_seconds_total")
+              assert_eq!(.namespace, "docker")
+              assert_eq!(.tags, {"container_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"})
+
+  - name: a container's current memory is kept
+    inputs:
+      - insert_at: container_usage
+        type: metric
+        metric:
+          name: cgroup_memory_current_bytes
+          namespace: docker
+          kind: absolute
+          gauge:
+            value: 104857600
+          tags:
+            cgroup: docker/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+            collector: cgroups
+            host: vector
+    outputs:
+      - extract_from: container_usage
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.name, "cgroup_memory_current_bytes")
+              assert_eq!(.tags.container_id, "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210")
+              assert!(!exists(.tags.host))
+              assert!(!exists(.tags.cgroup))
+
+  - name: the other cgroup metrics of a container are dropped
+    no_outputs_from:
+      - container_usage
+    inputs:
+      - insert_at: container_usage
+        type: metric
+        metric:
+          name: cgroup_memory_file_bytes
+          namespace: docker
+          kind: absolute
+          gauge:
+            value: 1
+          tags:
+            cgroup: docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+            collector: cgroups
+
+  - name: the docker parent cgroup is dropped
+    no_outputs_from:
+      - container_usage
+    inputs:
+      - insert_at: container_usage
+        type: metric
+        metric:
+          name: cgroup_cpu_usage_seconds_total
+          namespace: docker
+          kind: absolute
+          counter:
+            value: 1000
+          tags:
+            cgroup: docker
+            collector: cgroups
+
+  - name: a cgroup that is not a container ID is dropped
+    no_outputs_from:
+      - container_usage
+    inputs:
+      - insert_at: container_usage
+        type: metric
+        metric:
+          name: cgroup_memory_current_bytes
+          namespace: docker
+          kind: absolute
+          gauge:
+            value: 1
+          tags:
+            cgroup: docker/buildkit
+            collector: cgroups
+
+  - name: a listed container becomes an info metric with its name and Compose labels
+    inputs:
+      - insert_at: container_names
+        type: vrl
+        source: |
+          .Id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          .Names = ["/home-assistant"]
+          .Image = "ghcr.io/home-assistant/home-assistant:2026.12.2"
+          .Labels = {
+            "com.docker.compose.project": "ix-home-assistant",
+            "com.docker.compose.service": "home-assistant",
+            "traefik.http.routers.home-assistant.rule": "Host(`ha.example.com`)"
+          }
+          .Mounts = [{"Source": "/mnt/vm-pool/apps/services/home-assistant/data"}]
+    outputs:
+      - extract_from: container_info
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.namespace, "docker")
+              assert_eq!(.name, "container_info")
+              assert_eq!(.tags, {
+                "container_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "container": "home-assistant",
+                "compose_project": "ix-home-assistant",
+                "compose_service": "home-assistant"
+              })
+
+  - name: a listed container without Compose labels still gets its name
+    inputs:
+      - insert_at: container_names
+        type: vrl
+        source: |
+          .Id = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+          .Names = ["/adhoc"]
+          .Labels = {}
+    outputs:
+      - extract_from: container_names
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.container, "adhoc")
+              assert_eq!(.compose_project, "")
+              assert_eq!(.info, 1)
+              assert!(!exists(.Labels))
+
+  - name: a listing entry without a full container ID is dropped
+    no_outputs_from:
+      - container_names
+    inputs:
+      - insert_at: container_names
+        type: vrl
+        source: |-
+          .message = "not a container"

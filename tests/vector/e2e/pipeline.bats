@@ -26,6 +26,18 @@ setup() {
     [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 21 ]] || fail "expected 21 passed cases: ${output}"
 }
 
+@test "Vector unit tests pass against the real per-container metrics pipeline" {
+    run "${CLI}" run --rm -e HOSTNAME_OVERRIDE=svlnas \
+        -v "${REPO_ROOT}/services/vector/config:/config:ro" \
+        -v "${REPO_ROOT}/tests/vector:/tests:ro" \
+        "${VECTOR_TEST_IMAGE}" test /config/vector.yaml /tests/containers.vector-test.yaml
+    assert_success
+    refute_output --partial 'failed'
+    assert_output --partial 'the docker parent cgroup is dropped ... passed'
+    assert_output --partial 'a listed container becomes an info metric with its name and Compose labels ... passed'
+    [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 8 ]] || fail "expected 8 passed cases: ${output}"
+}
+
 @test "Vector unit tests pass against the real journal pipeline" {
     run "${CLI}" run --rm -e HOSTNAME_OVERRIDE=svlnas \
         -v "${REPO_ROOT}/services/vector/config:/config:ro" \
