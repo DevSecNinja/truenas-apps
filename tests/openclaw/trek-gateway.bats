@@ -40,10 +40,19 @@ trek-api-openclaw'
 }
 
 @test "the TREK bridge package pins mcp-remote exactly and installs without scripts" {
-  run jq -r '.dependencies | to_entries | map("\(.key)=\(.value)") | join(",")' "${PKG}/package.json"
-  assert_output 'mcp-remote=0.20.0'
-  run jq -r '.packages["node_modules/mcp-remote"].version' "${PKG}/package-lock.json"
-  assert_output '0.20.0'
+  run jq -r '.dependencies | keys | join(",")' "${PKG}/package.json"
+  assert_output 'mcp-remote'
+  run jq -c '[.optionalDependencies, .peerDependencies | length]' "${PKG}/package.json"
+  assert_output '[0,0]'
+  # Renovate bumps the pin, so compare the lockfile with the manifest, not a literal.
+  # Compact JSON keeps the quotes and escapes, so run cannot strip a trailing newline.
+  run jq -c '.dependencies["mcp-remote"]' "${PKG}/package.json"
+  assert_output --regexp '^"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"$'
+  local pinned="${output}"
+  run jq -c '.packages[""].dependencies["mcp-remote"]' "${PKG}/package-lock.json"
+  assert_output "${pinned}"
+  run jq -c '.packages["node_modules/mcp-remote"].version' "${PKG}/package-lock.json"
+  assert_output "${pinned}"
   run jq -r '[.packages | to_entries[] | select(.key != "") | select((.value.integrity // "") | startswith("sha512-") | not) | .key] | join(",")' \
     "${PKG}/package-lock.json"
   assert_output ''
