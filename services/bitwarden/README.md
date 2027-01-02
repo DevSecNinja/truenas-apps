@@ -171,12 +171,13 @@ live vault running.
 4. Decrypt and decompress the dump in a restricted scratch directory outside
     the Git checkout. File names follow the tiredofit pattern
     `sqlite3_vault_YYYYMMDD-HHMMSS.sqlite3.zst.gpg`, each with a `.sha1`
-    sidecar; replace `<dump>` with the actual base name:
+    sidecar; replace `<dump>` with the actual base name. The commands read the
+    passphrase without echo and pass it to `gpg` on a file descriptor, so it
+    stays out of shell history and the process list. They work in bash and
+    zsh:
 
     ```sh
     sha1sum -c <dump>.sqlite3.zst.gpg.sha1
-    # Read the passphrase without echo and pass it on a file descriptor, so
-    # it stays out of shell history and the process list. Works in bash and zsh.
     printf 'DB_ENC_PASSPHRASE: '; stty -echo; IFS= read -r BW_PASS; stty echo; echo
     printf '%s' "$BW_PASS" | gpg --batch --pinentry-mode loopback \
       --passphrase-fd 0 --output <dump>.sqlite3.zst \
@@ -189,19 +190,16 @@ live vault running.
     data path is absolute. Remove the stale `vault.db-wal` and `vault.db-shm`
     files, which belong to the old database. `vault.db.bak` alone lacks the
     removed WAL contents, so the step 2 snapshot remains the real rollback
-    point:
+    point. Then check the database's integrity before starting, and give the
+    whole tree back to `3126:3126`: `bitwarden-init` re-applies this on start,
+    and the rootless entrypoint refuses to start if any file has another owner:
 
     ```sh
     BW_DATA=/mnt/vm-pool/apps/services/bitwarden/data
     sudo mv "$BW_DATA/vault.db" "$BW_DATA/vault.db.bak"
     sudo rm -f "$BW_DATA/vault.db-wal" "$BW_DATA/vault.db-shm"
     sudo cp <dump>.sqlite3 "$BW_DATA/vault.db"
-
-    # Verify integrity before starting.
     sudo sqlite3 "$BW_DATA/vault.db" "PRAGMA integrity_check;"
-
-    # bitwarden-init re-applies this on start; the rootless entrypoint
-    # refuses to start if any file is owned by another UID/GID.
     sudo chown -R 3126:3126 "$BW_DATA"
     ```
 
