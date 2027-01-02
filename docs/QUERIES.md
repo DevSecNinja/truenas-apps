@@ -283,6 +283,19 @@ down, which means a replaced disk.
 _time:8d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart" | unpack_logfmt | filter standby:=false | stats by (dev) row_min(_time, realloc, pending, crc, media_err, poh) as first_row, row_max(_time, realloc, pending, crc, media_err, poh) as last_row | unpack_json from first_row result_prefix "f_" | unpack_json from last_row result_prefix "l_" | math (l_realloc - f_realloc) as dr, (l_pending - f_pending) as dp, (l_crc - f_crc) as dc, (l_media_err - f_media_err) as dm, (l_poh - f_poh) as dh | filter dh:>=0 (dr:>0 or dp:>0 or dc:>0 or dm:>0)
 ```
 
+Show spin-ups, head parks and power cycles per ATA disk between the first and
+the last reading of the last two days. The report runs once a day, so this
+normally compares two reports about 24 hours apart; `dh` is the power-on hours
+between them. A disk with only one reading, or whose power-on hours did not go
+up (a replaced disk), returns no row. With the archive-pool HDDs set to Always
+On and APM 128, `spin_ups` should stay near 0. APM 128 avoids spin-down, but
+head parking may still occur, so watch `head_parks`: fast growth means the
+drive parks its heads in its own idle states.
+
+```text
+_time:2d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart" | unpack_logfmt | filter proto:=ATA standby:=false | stats by (dev) count() as readings, row_min(_time, start_stop, load_cycle, power_cycle, poh) as first_row, row_max(_time, start_stop, load_cycle, power_cycle, poh) as last_row | filter readings:>1 | unpack_json from first_row result_prefix "f_" | unpack_json from last_row result_prefix "l_" | math (l_start_stop - f_start_stop) as spin_ups, (l_load_cycle - f_load_cycle) as head_parks, (l_power_cycle - f_power_cycle) as power_cycles, (l_poh - f_poh) as dh | filter dh:>0 | fields dev, spin_ups, head_parks, power_cycles, dh
+```
+
 Show disks whose last self-test is more than 35 days old.
 
 ```text
@@ -305,6 +318,12 @@ Show failed tasks.
 
 ```text
 _time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=task" | unpack_logfmt | filter enabled:=true state:in(ERROR, FAILED, ABORTED)
+```
+
+Show why tasks failed.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=task_error" | unpack_logfmt | fields _time, kind, id, job, state, error, source, err_lines, log1, log2, log3, log4, log5
 ```
 
 Show tasks that have not run for 26 hours.

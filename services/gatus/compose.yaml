@@ -107,7 +107,14 @@ services:
       - "traefik.enable=true"
       - "traefik.docker.network=gatus-frontend"
       ## HTTP Routers
-      - "traefik.http.routers.gatus-rtr.rule=Host(`status.${DOMAINNAME}`)"
+      ## Status page and read API (GET, HEAD) only. /metrics stays internal:
+      ## vmagent scrapes it over gatus-metrics, and Gatus routes paths without
+      ## regard to case. The one write is dccd's CD status push, which Gatus
+      ## checks against the external endpoint's bearer token.
+      - >-
+        traefik.http.routers.gatus-rtr.rule=Host(`status.${DOMAINNAME}`) &&
+        (((Method(`GET`) || Method(`HEAD`)) && !PathRegexp(`(?i)^/metrics`)) ||
+        (Method(`POST`) && PathRegexp(`^/api/v1/endpoints/[^/]+/external$`)))
       - "traefik.http.routers.gatus-rtr.entrypoints=https"
       ## Middlewares
       - "traefik.http.routers.gatus-rtr.middlewares=chain-no-auth@file"

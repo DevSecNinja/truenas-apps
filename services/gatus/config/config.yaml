@@ -144,6 +144,9 @@ endpoints:
 
   - name: traefik-ext - HTTP
     <<: *defaults
+    # Paused (Q317): svlazext stays deallocated so the Orca VM can run.
+    # Delete enabled: false to turn the check back on.
+    enabled: false
     url: "https://traefik-ext.${DOMAINNAME}"
     group: External
     client:
@@ -157,6 +160,9 @@ endpoints:
 
   - name: adguard-ext - HTTP
     <<: *defaults
+    # Paused (Q317): svlazext stays deallocated so the Orca VM can run.
+    # Delete enabled: false to turn the check back on.
+    enabled: false
     url: "https://adguard-ext.${DOMAINNAME}"
     group: External
     client:

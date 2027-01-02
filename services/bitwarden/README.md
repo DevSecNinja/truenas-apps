@@ -119,8 +119,8 @@ Compose project `ix-bitwarden`; the `dccd-down` and `dccd-app` aliases use
 that project name, so a plain `docker compose -f ... down` would leave the
 live vault running.
 
-1. Pause the scheduled DCCD cron job in the TrueNAS UI and wait until no
-    deployment is running (`pgrep -af dccd.sh` prints nothing). A scheduled
+1. Pause both scheduled DCCD cron jobs (hourly and nightly) in the TrueNAS
+    UI and wait until no deployment is running (`pgrep -af dccd.sh` prints nothing). A scheduled
     run would otherwise redeploy `main` and reopen or back up a half-restored
     vault. Then stop the app so nothing holds `vault.db` or its WAL open:
 
@@ -216,7 +216,7 @@ live vault running.
     `integrity_check` do not show that the key ring matches the dump. If
     login fails, stop the app with `dccd-down bitwarden` and check the key
     ring before changing anything else. Then download one attachment, since
-    item reads do not check attachment files. Re-enable the DCCD cron job
+    item reads do not check attachment files. Re-enable both DCCD cron jobs
     only after these checks succeed.
 
 ## First-Run Setup
@@ -312,7 +312,7 @@ Both paths were exercised in the synthetic test below.
 
 - **Configuration only** (the vault works but something else is wrong): merge a revert PR of this change, then run `dccd-app bitwarden`. The previous root-start entrypoint re-chowns `./data` to `3126:3126` itself, and data written under the rootless configuration stays readable.
 - **Data damaged:** this discards vault changes made after the snapshot.
-    1. Merge the revert PR first, so the scheduled DCCD run does not redeploy the rootless configuration. Pause the DCCD cron job in the TrueNAS UI until the restore is finished, and wait until `pgrep -af dccd.sh` prints nothing.
+    1. Merge the revert PR first, so the scheduled DCCD run does not redeploy the rootless configuration. Pause both DCCD cron jobs (hourly and nightly) in the TrueNAS UI until the restore is finished, and wait until `pgrep -af dccd.sh` prints nothing.
     2. Stop the app and restore `./data` from the pre-change snapshot (replace `<snapshot>` with the name from step 2 above):
 
         ```sh
@@ -323,7 +323,7 @@ Both paths were exercised in the synthetic test below.
         dccd-app bitwarden
         ```
 
-    3. Log in and open an item, then re-enable the DCCD cron job.
+    3. Log in and open an item, then re-enable both DCCD cron jobs.
 
 ### Synthetic validation
 
@@ -343,3 +343,9 @@ Run on **2026-12-13** with rootless Podman 5.8.6 and the images pinned at the ti
 | Rollback 2: pre-change dataset copy with the previous config | Passed: login works and the original item decrypts |
 
 This test does not cover the TrueNAS host, the Custom App wrapper, Traefik routing, SMTP, attachments, or the `dccd.sh -B` checker.
+
+## 1Password Mirror
+
+This vault also holds a copy of the owner's 1Password account. How to make
+and check that copy, the server's field-length limits and how to diagnose a
+failed import are in [1Password Mirror](../1PASSWORD-MIRROR.md).

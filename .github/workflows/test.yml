@@ -33,7 +33,7 @@ jobs:
     if: github.event_name != 'push' || !github.event.repository.private
     steps:
       - name: Harden Runner
-        uses: DevSecNinja/.github/actions/harden-runner@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
+        uses: DevSecNinja/.github/actions/harden-runner@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,7 +45,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: "2026.12.11"
+          version: "2026.12.12"
 
       - name: Run PowerShell SOPS tests
         run: pwsh -NoProfile -NonInteractive -File tests/sops-secrets/powershell/New-SopsEncryptedEnvFile.Tests.ps1
@@ -58,7 +58,7 @@ jobs:
     if: github.event_name != 'push' || !github.event.repository.private
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.12.11"
+      mise-version: "2026.12.12"
       # Every tests/ directory with .bats files except tests/libs and */e2e (scripts/gha-run-bats.sh).
       test-dirs: auto
       # Test files run in parallel; scripts/gha-run-bats.sh falls back to serial without GNU parallel.
@@ -73,6 +73,6 @@ jobs:
     if: github.event_name != 'push' || !github.event.repository.private
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.12.11"
+      mise-version: "2026.12.12"
       test-dirs: "tests/dccd/e2e tests/socket-proxy/e2e tests/vector/e2e tests/warehouse/e2e"
       check-name: "dccd E2E Tests"

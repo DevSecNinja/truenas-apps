@@ -10,8 +10,9 @@ source for [TREK](trek.md) and for the owner's GitHub Copilot app through its
 !!! warning "Image gate cleared by an owner-accepted exception"
     AirTrail `v3.15.1` has 57 fixable HIGH/CRITICAL findings (scan
     2026-12-16). The owner accepted all 57 on 2026-12-16 (chat instruction),
-    and `.trivyignore.yaml` scopes each one to its exact in-image path and
-    package version until 2027-03-16. On 2026-12-17 the owner also accepted
+    and `.trivyignore.yaml` scopes each one to its package version and to
+    the AirTrail image's result target (Debian) or exact in-image path (npm
+    and app) until 2027-03-16. On 2026-12-17 the owner also accepted
     the [`nfrastack/db-backup` 4.9.2 sidecar](#db-backup-sidecar-exception)
     with a dated exception. The owner's chat decisions are recorded as the
     approval of both exceptions. See
@@ -121,8 +122,10 @@ Covers:            all 57 HIGH/CRITICAL fixable findings, as 41 entries in .triv
                    18 in the Debian 12.15 base: glibc CVE-2026-136270, zlib CVE-2026-85091,
                    zstd CVE-2026-124851, util-linux CVE-2026-53613, PAM CVE-2025-6020,
                    shadow CVE-2026-150246
-Scope:             each entry pinned to the exact in-image path (language packages) and the exact
-                   package version via purls; Trivy cannot scope an ignore to one image
+Scope:             Debian entries pinned to this image's Trivy result target and the exact package
+                   versions (narrowed 2026-12-29, #1819); language-package entries pinned to the
+                   exact in-image path and version, which Trivy cannot scope to one image, so they
+                   also match other images (#1820)
 Compensating:      svlnas only (LAN or WireGuard); Forward Auth outside, Pocket ID OIDC inside;
                    non-root 3140, read-only root, cap_drop ALL, no-new-privileges; no direct internet
                    (internal networks + Squid domain allowlist); TREK gateway route GET-only on 3 paths
@@ -278,7 +281,8 @@ flowchart LR
 AirTrail downloads reference data and lookups on the server side. With
 `NODE_USE_ENV_PROXY=1` (Node 22.24.0 in the image), `fetch` honours
 `HTTP_PROXY`/`HTTPS_PROXY`, so these requests can leave only through Squid.
-Squid allows these `dstdomain` entries:
+Squid allows these `dstdomain -n` entries, matched by the requested hostname
+only, never by a reverse-DNS (PTR) name of an IP-literal request:
 
 | Host | Used for |
 | - | - |

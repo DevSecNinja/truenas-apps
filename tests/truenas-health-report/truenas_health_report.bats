@@ -14,9 +14,17 @@ setup() {
     SCRIPT="${REPO_ROOT}/scripts/truenas-health-report.sh"
     BIN="${BATS_TEST_TMPDIR}/bin"
     export MOCK_DIR="${BATS_TEST_TMPDIR}/mock" MOCK_CALLS="${BATS_TEST_TMPDIR}/calls"
-    export TRUENAS_HEALTH_SYSFS="${BATS_TEST_TMPDIR}/sys" TZ=UTC
+    export TRUENAS_HEALTH_SYSFS="${BATS_TEST_TMPDIR}/sys" TRUENAS_HEALTH_JOBS_DIR="${BATS_TEST_TMPDIR}/jobs" TZ=UTC
     mkdir -p "${BIN}" "${MOCK_DIR}"
     : >"${MOCK_CALLS}"
+
+    # TrueNAS cron runs jobs under sudo with "Defaults log_subcmds", and sudo
+    # 1.9.12 to 1.9.17p1 refuses any child process with an argument of 4096
+    # bytes or more (sudo GitHub issue #453). Every mock and jq do the same.
+    # shellcheck disable=SC2016 # expanded by the mocks
+    ARGV_GUARD='for a in "$@"; do [ "${#a}" -lt 4096 ] || { echo "sudo: argv string of ${#a} bytes" >&2; exit 126; }; done'
+    printf '#!/usr/bin/env bash\n%s\nexec %q "$@"\n' "${ARGV_GUARD}" "$(command -v jq)" >"${BIN}/jq"
+    chmod +x "${BIN}/jq"
 
     # shellcheck disable=SC2016 # expanded by the mock
     write_mock midclt '[ "$1" = call ] || exit 64
@@ -33,6 +41,9 @@ cat "${MOCK_DIR}/smart-${dev##*/}.json" 2>/dev/null
 exit "${MOCK_SMART_RC:-0}"'
     # shellcheck disable=SC2016 # expanded by the mock
     write_mock sudo 'exec "$@"'
+    # Logs the job log reads; the real tail does the work.
+    # shellcheck disable=SC2016 # expanded by the mock
+    write_mock tail 'exec /usr/bin/tail "$@"'
     # Journal logging is on by default; log.sh calls this stub instead of logger.
     export JOURNAL="${BATS_TEST_TMPDIR}/journal" LOG_JOURNAL=always LOG_LOGGER_COMMAND="${BIN}/fake-logger"
     # shellcheck disable=SC2016 # expanded by the stub
@@ -47,7 +58,7 @@ exit "${MOCK_SMART_RC:-0}"'
 
 write_mock() {
     # shellcheck disable=SC2016 # expanded by the mock
-    printf '#!/usr/bin/env bash\nprintf "%s %%s\\n" "$*" >>"${MOCK_CALLS}"\n%s\n' "$1" "$2" >"${BIN}/$1"
+    printf '#!/usr/bin/env bash\n%s\nprintf "%s %%s\\n" "$*" >>"${MOCK_CALLS}"\n%s\n' "${ARGV_GUARD}" "$1" "$2" >"${BIN}/$1"
     chmod +x "${BIN}/$1"
 }
 
@@ -108,7 +119,10 @@ EOF
  "smart_status": {"passed": true}, "power_on_time": {"hours": 31234}, "temperature": {"current": 34},
  "ata_smart_attributes": {"table": [
    {"id": 5, "name": "Reallocated_Sector_Ct", "raw": {"value": 8}},
+   {"id": 4, "name": "Start_Stop_Count", "raw": {"value": 1016}},
+   {"id": 12, "name": "Power_Cycle_Count", "raw": {"value": 34}},
    {"id": 187, "name": "Reported_Uncorrect", "raw": {"value": 0}},
+   {"id": 193, "name": "Load_Cycle_Count", "raw": {"value": 32184}},
    {"id": 197, "name": "Current_Pending_Sector", "raw": {"value": 2}},
    {"id": 198, "name": "Offline_Uncorrectable", "raw": {"value": 0}},
    {"id": 199, "name": "UDMA_CRC_Error_Count", "raw": {"value": 1}}]},
@@ -133,22 +147,43 @@ EOF
 EOF
     fixture pool.snapshottask.query <<EOF
 [{"id": 1, "dataset": "vm-pool/apps", "enabled": true, "state": {"state": "FINISHED", "datetime": $(ago 2)}},
- {"id": 2, "dataset": "archive-pool/archives", "enabled": true, "state": {"state": "ERROR", "datetime": $(ago 30), "error": "SNAP-ERROR-TEXT"}},
+ {"id": 2, "dataset": "archive-pool/archives", "enabled": true, "state": {"state": "ERROR", "datetime": $(ago 30), "error": "cannot create snapshot 'archive-pool/archives@auto-1': dataset is busy"}},
  {"id": 3, "dataset": "vm-pool/new", "enabled": false, "state": {"state": "PENDING"}}]
 EOF
     fixture replication.query <<EOF
 [{"id": 7, "name": "apps to archive", "enabled": true, "encryption_key": "REPL-KEY-SECRET",
   "ssh_credentials": {"attributes": {"private_key": "-----BEGIN OPENSSH PRIVATE KEY----- SSH-KEY-SECRET"}},
-  "state": {"state": "FINISHED", "datetime": $(ago 5), "last_snapshot": "vm-pool/apps@auto-1"}, "job": null}]
+  "state": {"state": "FINISHED", "datetime": $(ago 5), "last_snapshot": "vm-pool/apps@auto-1"}, "job": null},
+ {"id": 8, "name": "vms offsite", "enabled": true, "encryption_key": "REPL-KEY2-SECRET",
+  "state": {"state": "ERROR", "datetime": $(ago 3), "error": "ssh: connect to host backup.example.invalid port 22: Connection refused"},
+  "job": {"id": 40080, "state": "FAILED", "error": "replication failed", "logs_path": "/var/log/jobs/40080.log",
+          "logs_excerpt": "[2027/01/01 01:00:00] INFO [replication_task__task_8] start private_key=SSH-KEY-SECRET\n[2027/01/01 01:00:01] ERROR [replication_task__task_8] For task 'task_8' non-recoverable replication error ConnectionRefusedError(111)\n[2027/01/01 01:00:02] ERROR [replication_task__task_8] cannot read vm-pool/db/Medical Records/pg_dump.sql for docker run\n"}}]
 EOF
     fixture cloudsync.query <<EOF
 [{"id": 3, "description": "offsite B2", "enabled": true, "encryption_password": "CLOUD-PASS-SECRET",
   "credentials": {"provider": {"type": "B2", "account": "ACCOUNT-SECRET", "key": "B2-KEY-SECRET"}},
-  "job": {"state": "FAILED", "time_started": $(ago 33), "time_finished": $(ago 32), "error": "auth failed for ACCOUNT-SECRET",
-          "logs_excerpt": "LOG-SECRET"}}]
+  "job": {"id": 40075, "state": "FAILED", "time_started": $(ago 33), "time_finished": $(ago 32),
+          "error": "[EFAULT] Failed to sync: Get https://ACCOUNT-SECRET:B2-KEY-SECRET@api.example.invalid/b2?token=TOKEN-SECRET: 401",
+          "logs_path": "/var/log/jobs/40075.log", "logs_excerpt": "LOG-SECRET start\nERROR : excerpt only\n"}}]
 EOF
     fixture cloud_backup.query <<'EOF'
-[{"id": 1, "description": "truecloud", "enabled": false, "password": "TRUECLOUD-SECRET", "job": null}]
+[{"id": 1, "description": "truecloud", "enabled": false, "password": "TRUECLOUD-SECRET",
+  "job": {"id": 40001, "state": "FAILED", "error": "repository locked", "logs_excerpt": "Fatal: repository locked\n"}}]
+EOF
+    # The Cloud Sync job's log, as rclone writes it. TrueNAS keeps it in
+    # /var/log/jobs/<job id>.log.
+    mkdir -p "${TRUENAS_HEALTH_JOBS_DIR}"
+    cat >"${TRUENAS_HEALTH_JOBS_DIR}/40075.log" <<'EOF'
+2027/01/01 00:00:01 INFO  : Starting sync LOG-SECRET
+2027/01/01 00:00:09 ERROR : Persoonlijke kluis: error reading source directory: couldn't list files: invalidRequest: invalidResourceId: ObjectHandle is Invalid
+2027/01/01 00:01:00 ERROR : Get "https://user:PASS-SECRET@graph.example.invalid/v1.0/drive?access_token=TOKEN-SECRET&x=1": 401 Unauthorized
+2027/01/01 00:01:01 ERROR : refresh failed: token=abc.TOKEN2-SECRET password: PW-SECRET Authorization: Bearer eyJhbGciOiJIUzI1NiJ9abcdefghijklmnop1234567890
+2027/01/01 00:01:02 ERROR : key a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0 rejected
+2027/01/01 00:01:36 ERROR : Persoonlijke kluis: error reading source directory: couldn't list files: invalidRequest: invalidResourceId: ObjectHandle is Invalid
+Transferred:   0 B / 0 B, -, 0 B/s, ETA -
+Errors:                 3 (retrying may help)
+2027/01/01 00:05:00 ERROR : Study/Year 2/Course/Week3/report.zip.a1bce14f.partial: corrupted on transfer: sizes differ src(OneDrive root '') 104180 vs dst(Local file system at /mnt/archive-pool/archives/onedrive) 65
+2027/01/01 00:14:03 NOTICE: Failed to copy with 3 errors: last error was: couldn't list files: invalidRequest: invalidResourceId: ObjectHandle is Invalid
 EOF
     fixture app.query <<'EOF'
 [{"name": "gatus", "state": "RUNNING", "upgrade_available": false, "image_updates_available": true, "custom_app": true, "config": {"PASSWORD": "APP-SECRET"}},
@@ -222,7 +257,7 @@ report() {
     assert_line "event=disk dev=sdb type=HDD pool=archive-pool bus=ATA model=WDC_WD40EFRX-68N32N0 serial4=ABCD hctl=4:0:0:0"
     assert_line "event=disk dev=nvme0n1 type=SSD pool=vm-pool bus=NVME model=Samsung_SSD_980_PRO_2TB serial4=3456 hctl=nvme0"
     assert_line "event=disk dev=sdc type=HDD pool=archive-pool bus=ATA model=WDC_WD40EFRX serial4=EFGH hctl=-"
-    assert_line "event=smart dev=sdb proto=ATA standby=false passed=true poh=31234 temp=34 realloc=8 pending=2 offline_unc=0 crc=1 reported_unc=0 cmd_timeout=- test=extended test_passed=false test_age_h=170"
+    assert_line "event=smart dev=sdb proto=ATA standby=false passed=true poh=31234 temp=34 realloc=8 pending=2 offline_unc=0 crc=1 reported_unc=0 cmd_timeout=- start_stop=1016 load_cycle=32184 power_cycle=34 test=extended test_passed=false test_age_h=170"
     assert_line "event=smart dev=nvme0n1 proto=NVMe standby=false passed=true poh=9876 temp=52 crit_warning=0 pct_used=3 spare=100 spare_thresh=10 media_err=0 err_log=12 unsafe_shutdowns=7 test=none test_passed=- test_age_h=-"
     assert_line "event=smart dev=sdc standby=true"
     assert_line "event=smart_schedule jobs=2 enabled=1 long=1"
@@ -247,6 +282,15 @@ smartctl -n standby -j -a /dev/sdc"
     assert_line --partial " test=extended test_passed=false test_age_h=1"
 }
 
+@test "truenas-health-report: an ATA disk without the spin-up and load-cycle attributes logs them as -" {
+    jq '.ata_smart_attributes.table |= map(select(.id != 4 and .id != 12 and .id != 193))' \
+        "${MOCK_DIR}/smart-sdb.json" >"${MOCK_DIR}/smart-sdb.tmp"
+    mv "${MOCK_DIR}/smart-sdb.tmp" "${MOCK_DIR}/smart-sdb.json"
+    report --no-log
+    assert_success
+    assert_line --partial " cmd_timeout=- start_stop=- load_cycle=- power_cycle=- test=extended "
+}
+
 @test "truenas-health-report: task, app, UPS, NIC and summary lines" {
     report --no-log
     assert_success
@@ -254,8 +298,9 @@ smartctl -n standby -j -a /dev/sdc"
     assert_line "event=task kind=snapshot id=2 name=archive-pool/archives enabled=true state=ERROR last=$((NOW - 30 * 3600)) age_h=30"
     assert_line "event=task kind=snapshot id=3 name=vm-pool/new enabled=false state=PENDING last=- age_h=-"
     assert_line "event=task kind=replication id=7 name=apps_to_archive enabled=true state=FINISHED last=$((NOW - 5 * 3600)) age_h=5"
+    assert_line "event=task kind=replication id=8 name=vms_offsite enabled=true state=ERROR last=$((NOW - 3 * 3600)) age_h=3"
     assert_line "event=task kind=cloudsync id=3 name=offsite_B2 enabled=true state=FAILED last=$((NOW - 32 * 3600)) age_h=32"
-    assert_line "event=task kind=cloud_backup id=1 name=truecloud enabled=false state=- last=- age_h=-"
+    assert_line "event=task kind=cloud_backup id=1 name=truecloud enabled=false state=FAILED last=- age_h=-"
     assert_line "event=app name=immich state=CRASHED"
     assert_line "event=app name=plex state=STOPPED"
     assert_line "event=apps total=3 running=1 not_running=2 image_updates=1 upgrades=0"
@@ -268,11 +313,116 @@ smartctl -n standby -j -a /dev/sdc"
     assert_output 1
 }
 
-@test "truenas-health-report: no secret or free-text field reaches the output or the journal" {
+@test "truenas-health-report: a failed task logs a task_error line with the last distinct error lines of its job log" {
+    report --no-log
+    assert_success
+    # Cloud Sync: the job error and the last 5 of 6 distinct error lines of
+    # /var/log/jobs/40075.log, oldest first, redacted and with shortened paths.
+    assert_line "event=task_error kind=cloudsync id=3 job=40075 state=FAILED error=EFAULT_Failed_to_sync:_Get_https://REDACTED@api.example.invalid/b2_REDACTED_401 source=log err_lines=6 log1=ERROR:_refresh_failed:_token_REDACTED_password_REDACTED_Authorization_REDACTED_REDACTED log2=ERROR:_key_REDACTED_rejected log3=ERROR:_Persoonlijke_kluis:_error_reading_source_directory:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid log4=ERROR:_Study/.../report.zip.a1bce14f.partial:_corrupted_on_transfer:_sizes_differ_src_OneDrive_root_104180_vs_dst_Local_file_system_at_/mnt/.../onedrive_65 log5=NOTICE:_Failed_to_copy_with_3_errors:_last_error_was:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid"
+    # Replication: no log file, so the error lines come from logs_excerpt.
+    assert_line "event=task_error kind=replication id=8 job=40080 state=ERROR error=ssh:_connect_to_host_backup.example.invalid_port_22:_Connection_refused source=excerpt err_lines=2 log1=ERROR_replication_task_task_8_For_task_task_8_non-recoverable_replication_error_ConnectionRefusedError_111 log2=ERROR_replication_task_task_8_cannot_read_vm-pool/.../pg_dump_.sql_for_docker_run"
+    # Periodic snapshot tasks have no job, only the state error.
+    assert_line "event=task_error kind=snapshot id=2 job=- state=ERROR error=cannot_create_snapshot_archive-pool/archives@auto-1_:_dataset_is_busy source=none err_lines=0"
+    # Only failed, enabled tasks: not the disabled TrueCloud Backup task.
+    run grep -c '^event=task_error ' <<<"${output}"
+    assert_output 3
+
+    # Job logs are only read with tail, from the jobs directory, by numeric id.
+    run grep '^tail ' "${MOCK_CALLS}"
+    assert_output "tail -c 1048577 -- ${TRUENAS_HEALTH_JOBS_DIR}/40080.log
+tail -c 1048577 -- ${TRUENAS_HEALTH_JOBS_DIR}/40075.log"
+}
+
+@test "truenas-health-report: a job log over 1 MiB drops the line its read starts in" {
+    # 1 MiB from the end starts right after 'password="', so a read of the
+    # last MiB alone would leave 'error horse battery staple"' unredacted.
+    {
+        printf 'ERROR : login password="error horse battery staple"\n'
+        yes 'INFO : ok' 2>/dev/null | head -c "$((1048576 - 29))"
+    } >"${TRUENAS_HEALTH_JOBS_DIR}/40075.log"
+    report --no-log
+    assert_success
+    assert_line --regexp "^event=task_error kind=cloudsync id=3 job=40075 state=FAILED error=[^ ]+ source=log err_lines=0$"
+    [[ "${output}" != *horse* ]] || fail "output contains part of the password"
+}
+
+@test "truenas-health-report: task_error falls back to the job's logs_excerpt when the log is gone" {
+    rm "${TRUENAS_HEALTH_JOBS_DIR}/40075.log"
+    report --no-log
+    assert_success
+    assert_line --regexp "^event=task_error kind=cloudsync id=3 job=40075 state=FAILED error=[^ ]+ source=excerpt err_lines=1 log1=ERROR:_excerpt_only$"
+    assert_line --regexp "^event=summary .* calls=13 failed_calls=0 "
+}
+
+@test "truenas-health-report: read_job_log refuses a job id that is not a number" {
+    run bash -c 'source "$1"; read_job_log "../../etc/shadow"; echo "rc=$?"' _ "${SCRIPT}"
+    assert_output "rc=1"
+    run grep -c '^tail ' "${MOCK_CALLS}"
+    assert_output 0
+}
+
+@test "truenas-health-report: msg redacts credentials and tokens and caps free text" {
+    local out
+    out="$(bash -c 'source "$1"; jq -r --argjson now 0 "${JQ_LIB}.[] | msg"' _ "${SCRIPT}" <<'EOF'
+["Get https://me:PW-SECRET@host.example.invalid/a?sig=SIG-SECRET failed",
+ "ftp://SECRET-USER@host.example.invalid/x",
+ "client_secret = CS-SECRET, api-key: AK-SECRET; Passphrase=PP-SECRET",
+ "Authorization: Basic dXNlcjpTRUNSRVQ= and Bearer BEARER-SECRET",
+ "token 0123456789abcdef0123456789ABCDEF0123 and run_0123456789abcdefABCDEF0123456789abcd",
+ "a/b/c/d/e.txt and /mnt/pool/x/y",
+ "Study/Medical Records/report.zip: failed",
+ "password=\"correct horse battery staple\" and x",
+ "{\"passphrase\": \"a \\\"b\\\" c\", \"secret\": 'two words'}",
+ "pg_dump.sql psql docker podman_x",
+ "password='it\\'s two words' end",
+ null,
+ "   ",
+ "x=1 \"quoted\" back\\slash tab\there"]
+EOF
+)"
+    assert_equal "${out}" "Get_https://REDACTED@host.example.invalid/a_REDACTED_failed
+ftp://REDACTED@host.example.invalid/x
+client_secret_REDACTED_api-key_REDACTED_Passphrase_REDACTED
+Authorization_REDACTED_REDACTED_and_Bearer_REDACTED
+token_REDACTED_and_REDACTED
+a/.../e.txt_and_/mnt/.../y
+Study/.../report.zip:_failed
+password_REDACTED_and_x
+passphrase_REDACTED_secret_REDACTED
+pg_dump_.sql_psql_docker_podman_x
+password_REDACTED_end
+-
+-
+x_1_quoted_back_slash_tab_here"
+    out="$(bash -c 'source "$1"; jq -nr --argjson now 0 "${JQ_LIB}\"word \" * 100 | msg | length"' _ "${SCRIPT}")"
+    assert_equal "${out}" 199
+}
+
+@test "truenas-health-report: free text cut at the 1000-character limit leaks no secret" {
+    local pad out keep text expected
+    # Each case: how many characters of the text fit before the
+    # 1000-character cut, the text, and the expected msg result.
+    while IFS='|' read -r keep text expected; do
+        printf -v pad '%*s' "$((1000 - 5 - keep))" ''
+        # msg, as for a job error.
+        out="$(printf '%s\n' "ERROR${pad}${text}" | bash -c 'source "$1"; jq -R -r --argjson now 0 "${JQ_LIB}msg"' _ "${SCRIPT}")"
+        assert_equal "${out}" "ERROR${expected}"
+        # errlines, as for a job log line.
+        out="$(printf '%s\n' "ERROR${pad}${text}" | bash -c 'source "$1"; jq -R -s -r --argjson now 0 "${JQ_LIB}errlines(5)"' _ "${SCRIPT}")"
+        assert_equal "${out}" "err_lines=1 log1=ERROR${expected}"
+    done <<'EOF'
+20|password="correct horse battery staple"|_password_REDACTED
+32|password="correct horse battery\staple"|_password_REDACTED
+32|password='correct horse battery\'staple'|_password_REDACTED
+22|https://alice:pwSample@host.example.invalid/x|
+EOF
+}
+
+@test "truenas-health-report: no secret or unredacted free text reaches the output or the journal" {
     report
     assert_success
     local printed="${output}" marker
-    for marker in SECRET 203.0.113.9 DOMAINNAME BEGIN SNAP-ERROR LOG- "auth failed" PASSWORD WD-WCC7K disk.smart_test "midclt call" "["; do
+    for marker in SECRET 203.0.113.9 DOMAINNAME BEGIN LOG- PASSWORD WD-WCC7K disk.smart_test "midclt call" "[" eyJ a1b2c3d4e5f6 Year_2/Course Week3; do
         [[ "${printed}" != *"${marker}"* ]] || fail "output contains ${marker}"
         if grep -qF -- "${marker}" "${JOURNAL}"; then
             fail "journal contains ${marker}"
@@ -308,18 +458,40 @@ smartctl -n standby -j -a /dev/sdc"
     report --no-log
     assert_failure 1
     assert_line "event=error step=replication.query"
-    assert_line "event=error step=smartctl:nvme0n1"
-    assert_line "event=error step=smartctl:sdc"
+    # Each failed SMART read says why: smartctl's exit code, then the JSON
+    # exit status and message, or jq's exit code and first error line (jq 1.6,
+    # as on TrueNAS, prints it without the "jq: " prefix).
+    assert_line --regexp "^event=error step=smartctl:nvme0n1 rc=0 jq_rc=[1-9][0-9]* bytes=8 msg=(jq:_)?parse_error:_Invalid_[^ ]*$"
+    assert_line "event=error step=smartctl:sdc rc=0 exit_status=2 msg=Smartctl_open_device:_/dev/sdc_failed:_No_such_device"
     refute_line --partial "event=smart dev=sdc"
     # The partial read keeps its data and is counted as a failure too.
     assert_line --partial "event=smart dev=sdb proto=ATA standby=false passed=true poh=31234"
-    assert_line "event=error step=smartctl:sdb"
+    assert_line "event=error step=smartctl:sdb rc=0 exit_status=4 msg=-"
     refute_line --partial "kind=replication"
     assert_line --partial "event=task kind=cloudsync"
     assert_line --partial "event=nic if=enp3s0"
     assert_line --regexp "^event=summary .* calls=13 failed_calls=4 disks=4 smart_read=1 "
     [[ "${stderr}" == *"ERROR replication.query failed."* ]]
     [[ "${stderr}" != *"Traceback"* ]]
+}
+
+@test "truenas-health-report: a smartctl that prints no JSON logs its exit code and stderr" {
+    # shellcheck disable=SC2016 # expanded by the mock
+    write_mock smartctl 'echo "sudo: a password is required for ${*: -1}" >&2
+exit 1'
+    report --no-log
+    assert_failure 1
+    assert_line "event=error step=smartctl:sdb rc=1 jq_rc=0 bytes=0 msg=sudo:_a_password_is_required_for_/dev/sdb"
+    assert_line "event=error step=smartctl:nvme0n1 rc=1 jq_rc=0 bytes=0 msg=sudo:_a_password_is_required_for_/dev/nvme0n1"
+    assert_line --regexp "^event=summary .* failed_calls=3 disks=4 smart_read=0 "
+    run printf '%s' "${stderr}"
+    assert_output --partial "ERROR smartctl:sdc failed (rc=1 jq_rc=0 bytes=0 msg=sudo:_a_password_is_required_for_/dev/sdc)."
+}
+
+@test "truenas-health-report: text_token logs - instead of unredacted text when jq fails" {
+    run bash -c 'source "$1"; jq() { return 1; }; text_token "password=PW-SECRET https://user:URL-SECRET@host.example.invalid/x"' _ "${SCRIPT}"
+    assert_success
+    assert_equal "${output}" "-"
 }
 
 @test "truenas-health-report: --no-smart skips smartctl" {

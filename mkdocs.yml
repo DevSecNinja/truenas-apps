@@ -64,6 +64,8 @@ nav:
       - Performance: PERFORMANCE.md
       - Queries: QUERIES.md
   - Guides:
+      - 1Password Mirror: 1PASSWORD-MIRROR.md
+      - Authentication: AUTHENTICATION.md
       - Backup Strategy: BACKUP.md
       - Contributing: CONTRIBUTING.md
       - Database Upgrades: DATABASE-UPGRADES.md
