@@ -154,13 +154,14 @@ zstd)
   cp "$3" "$5"
   ;;
 sqlite3)
+  migration_query='SELECT version_id FROM goose_db_version WHERE is_applied=1 AND id=(SELECT max(id) FROM goose_db_version);'
   arguments=("$@")
   database=${arguments[$# - 2]}
   sql=${!#}
   if [[ "${database}" == "${DB01_HOST}" ]]; then
     [[ $# == 7 && $1 == -batch && $2 == -bail && $3 == -readonly &&
       $4 == -cmd && $5 == '.timeout 5000' &&
-      "${sql}" == 'SELECT version FROM schema_migrations WHERE dirty=0;' ]] || unexpected
+      "${sql}" == "${migration_query}" ]] || unexpected
     touch "${MOCK_LOG}/source.called"
     if [[ "${POCKET_CASE}" == source-open ]]; then exit 31; fi
     if [[ "${POCKET_CASE}" != source-unready ]]; then printf '20261029\n'; fi
@@ -180,10 +181,10 @@ sqlite3)
     if [[ "${POCKET_CASE}" == fk-sql-error ]]; then exit 44; fi
     if [[ "${POCKET_CASE}" == fk-violation ]]; then printf 'synthetic_table|2|parent|0\n'; fi
     ;;
-  'SELECT version FROM schema_migrations WHERE dirty=0;')
+  "${migration_query}")
     touch "${MOCK_LOG}/migration.called"
     if [[ "${POCKET_CASE}" == missing-schema ]]; then
-      printf 'Error: no such table: schema_migrations\n' >&2
+      printf 'Error: no such table: goose_db_version\n' >&2
       exit 45
     fi
     if [[ "${POCKET_CASE}" == migration-mismatch ]]; then printf '20261030\n'; else printf '20261029\n'; fi
