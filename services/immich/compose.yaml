@@ -66,8 +66,10 @@ services:
       - DB_PASSWORD=${IMMICH_DB_PASSWORD}
       - REDIS_HOSTNAME=immich-redis
       - REDIS_PASSWORD=${IMMICH_REDIS_PASSWORD}
-      # Trust X-Forwarded-For from Traefik (Docker bridge networks are auto-assigned in 172.16.0.0/12)
-      - IMMICH_TRUSTED_PROXIES=172.16.0.0/12
+      # Trust X-Forwarded-For only from Traefik's static address on
+      # immich-ingress, not from every Docker bridge. Keep it in step with the
+      # network IPAM and Traefik's ipv4_address.
+      - IMMICH_TRUSTED_PROXIES=172.30.100.246
       # Config file path inside the container (processed by immich-config-init from config/immich.yaml)
       - IMMICH_CONFIG_FILE=/config/immich.yaml
       # Immich's maintained security headers (CSP, COOP/CORP, frame options) from the
@@ -605,6 +607,13 @@ networks:
     enable_ipv6: false
     driver: bridge
     internal: true
+    ipam:
+      # Fixed subnet so Traefik's static address (.246) can be the only
+      # IMMICH_TRUSTED_PROXIES entry. ip_range keeps dynamic allocation to
+      # .242-.243, so the static address cannot go to another container.
+      config:
+        - subnet: 172.30.100.240/29
+          ip_range: 172.30.100.240/30
   immich-backend:
     name: immich-backend
     enable_ipv6: false

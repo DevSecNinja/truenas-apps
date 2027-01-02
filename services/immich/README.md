@@ -183,6 +183,10 @@ The Immich policy allows the map styles and tiles at `tiles.immich.cloud`. Map t
 
 **Rollback.** Remove `IMMICH_HELMET_FILE=true` from `immich-server` in `compose.yaml`. The Traefik middleware then sends no CSP for Immich either. To restore the previous behavior completely, also re-add the previous `Content-Security-Policy` entry under `customResponseHeaders` in `middlewares-immich-secure-headers`.
 
+### Trusted Proxy
+
+`immich-server` trusts `X-Forwarded-For` only from Traefik. `immich-ingress` is pinned to `172.30.100.240/29` (dynamic range `172.30.100.240/30`), Traefik has the static `172.30.100.246` on it, and `IMMICH_TRUSTED_PROXIES` lists only that address. The former `172.16.0.0/12` trusted every Docker bridge, including the pinned `172.30.100.0/24` blocks. Keep the subnet, Traefik's `ipv4_address` and the setting in step; `tests/immich/egress-policy.bats` checks them.
+
 ## Storage Layout
 
 All Immich media is stored under a single bind-mount on archive-pool. Immich creates its subdirectory
