@@ -307,6 +307,7 @@ These rules apply to every script that runs on the TrueNAS host, especially unde
 - Read individual keys into unexported shell variables, with `read_dotenv_value FILE KEY VAR` from `scripts/dccd.sh` or a `grep` into a `local`.
 - Never pass a secret on argv (for example `curl -H "Authorization: Bearer ..."`).
 - Hand secrets to tools on stdin: `docker login --password-stdin`, `curl --config -`, here-strings.
+- Keep every argument and environment string under 4096 bytes. sudo 1.9.12 to 1.9.17p1 with `log_subcmds` refuses the command otherwise ([sudo issue #453](https://github.com/sudo-project/sudo/issues/453), fixed in 1.9.17p2). Pass large inputs such as jq programs through a file or file descriptor.
 
 `dccd.sh` follows these rules:
 
@@ -375,7 +376,7 @@ Temperatures, ECC errors and the pool online state are node_exporter metrics, so
 - Middleware calls go through `mw_call`, which refuses any method outside `MW_ALLOWED`. Every allowed method is a `.query`, `.list`, `.info` or `.get_state` call.
 - Every API result is piped straight into a jq filter that keeps named, non-secret fields. Raw output is never stored, printed or logged. `replication.query` returns `encryption_key` and SSH credentials in plain text, and Cloud Sync and TrueCloud Backup tasks embed credentials.
 - `ups.config` returns the monitor password in plain text and is never called.
-- Alert text and other free-text fields are never logged, and every value is reduced to `[A-Za-z0-9._:/@+-]`. The one exception is `event=task_error`, which carries a failed task's error text and up to five distinct error lines after this redaction (best effort, pattern-based):
+- Alert text and other free-text fields are never logged, and every value is reduced to `[A-Za-z0-9._:/@+-]`. There are two exceptions, both after this redaction (best effort, pattern-based). `event=task_error` carries a failed task's error text and up to five distinct error lines. The `msg` field of a smartctl `event=error` line carries smartctl's or jq's error text. The redaction works as follows:
     - URL user info becomes `scheme://REDACTED@`, and URL query strings and fragments become `?REDACTED`.
     - `Bearer` and `Basic` credentials are redacted.
     - `key=value` and `key: value` pairs are redacted when the key ends in `token`, `secret`, `password` or `passwd`, `passphrase`, `api_key`, `access_key`, `private_key` (joined by `_`, `-` or nothing), `credential(s)`, `signature`, `authorization`, `auth`, `sig` or `key`. A single- or double-quoted value is redacted whole, spaces and escaped quotes included. Free text is cut to 1,000 characters before redaction. The cut drops the token it splits, such as half a URL, and a quoted value that lost its closing quote in the cut is redacted to the end.
@@ -383,14 +384,15 @@ Temperatures, ECC errors and the pool online state are node_exporter metrics, so
     - Paths with three or more segments shrink to their first and last segment (`Study/.../report.zip`), which keeps personal folder names out. A middle folder name may contain spaces, but not at either end and not a colon.
     - Whitespace and other characters outside `[A-Za-z0-9._:/@+-]` become `_`, runs of `_` are squeezed and trimmed at both ends, and each value is capped at about 200 characters.
     - `psql`, `pg_dump`, `pg_dumpall`, `pg_restore`, `docker` and `podman` get a trailing `_` (`pg_dump_.sql`). Vector's `journal_filter` drops any line where one of these words ends at a word boundary, and without the `_` a file or command name in an error would drop the whole `event=task_error` line.
+    - If jq itself fails while redacting a smartctl `msg`, the script logs `msg=-` rather than the unredacted text.
 - Job logs are only read as `tail -c 1048577 -- /var/log/jobs/<job id>.log` (the last 1 MiB plus one byte). When a log is longer than that, the first line of the read may start mid-line, inside a secret, so it is dropped. `read_job_log` builds the path from the numeric job id and refuses anything else. The job id, error and `logs_excerpt` come from the `job` object that the task queries already return, so they need no extra middleware method.
 - smartctl only runs as `smartctl -n standby -j -a`. It starts no test and does not wake a sleeping disk.
 - No secret goes on argv or into the environment, so [sudo audit logging](#sudo-audit-logging-and-secret-hygiene) records nothing sensitive.
-- `tests/truenas-health-report/truenas_health_report.bats` enforces the allowlist, checks that no fixture secret reaches the output or the journal, checks the `event=task_error` redaction, the excerpt fallback and the numeric-id guard, and checks that Vector's `journal_filter` keeps every line shape.
+- `tests/truenas-health-report/truenas_health_report.bats` enforces the allowlist, checks that no fixture secret reaches the output or the journal, checks the `event=task_error` redaction, the excerpt fallback and the numeric-id guard, and checks that Vector's `journal_filter` keeps every line shape. Every mock and a jq wrapper refuse any argument of 4096 bytes or more, like sudo under cron, so a jq program on argv fails CI.
 
 ### Dependencies and Runtime
 
-The script needs bash, `midclt`, `jq`, `smartctl` and `tail` from the TrueNAS base system, plus sysfs. There is nothing to install, and the jq filters work with jq 1.6. `midclt`, `smartctl` and the job log read run through sudo unless the script runs as root. The cron job runs as root, and `/var/log/jobs` is mode 0700 and owned by root. A run makes about 13 middleware calls plus one smartctl call per disk and one job log read per failed task, takes roughly 10 to 25 s and writes 30 to 50 lines. Parsing a 1 MiB job log takes about a second with jq 1.6. It changes nothing on the host.
+The script needs bash, `midclt`, `jq`, `smartctl`, `tail`, `head` and `mktemp` from the TrueNAS base system, plus sysfs. There is nothing to install, and the jq filters work with jq 1.6. Every jq program (the shared `JQ_LIB` helpers plus a filter) reaches jq through a file descriptor (`jq -f <(...)` in `jq_lib`), never on argv. Under cron, [sudo's `log_subcmds`](#sudo-audit-logging-and-secret-hygiene) refuses any command with an argument of 4096 bytes or more ([sudo issue #453](https://github.com/sudo-project/sudo/issues/453)), and the SMART program is over 6 KB. `midclt`, `smartctl` and the job log read run through sudo unless the script runs as root. The cron job runs as root, and `/var/log/jobs` is mode 0700 and owned by root. A run makes about 13 middleware calls plus one smartctl call per disk and one job log read per failed task, takes roughly 10 to 25 s and writes 30 to 50 lines. Parsing a 1 MiB job log takes about a second with jq 1.6. It changes nothing on the host apart from a `mktemp` file for smartctl and jq stderr, which it removes after the disk loop (`/dev/null` if `mktemp` fails).
 
 TrueNAS clears `/var/log/jobs` when the middleware restarts or the host boots. A missing job log is not a failed read and does not count in `failed_calls`; `event=task_error` falls back to the job's `logs_excerpt`.
 
@@ -403,7 +405,7 @@ TrueNAS clears `/var/log/jobs` when the middleware restarts or the host boots. A
 | Exit code | Meaning |
 | - | - |
 | `0` | Every read worked |
-| `1` | A read failed. It logs `event=error step=<method or smartctl:dev>`, counts in `failed_calls` and prints `ERROR <step> failed.` on stderr. The other sections still run. A SMART read where smartctl reports a failed SMART command (exit status bit 2) still logs its `event=smart` line, because the data may only be incomplete, and also counts as failed. Bits 0 and 1 (outside standby) log no `event=smart` line. |
+| `1` | A read failed. It logs `event=error step=<method or smartctl:dev>`, counts in `failed_calls` and prints `ERROR <step> failed.` on stderr. A failed SMART read adds fields that say why (see `error` in the [Line Reference](#line-reference)) and prints `ERROR <step> failed (<fields>).` instead. The other sections still run. A SMART read where smartctl reports a failed SMART command (exit status bit 2) still logs its `event=smart` line, because the data may only be incomplete, and also counts as failed. Bits 0 and 1 (outside standby) log no `event=smart` line. |
 | `2` | Usage error, or `midclt` or `jq` is missing |
 
 When it writes to the journal, the script also prints `Journal: wrote N line(s) with tag truenas-health.` on stderr.
@@ -427,7 +429,7 @@ When it writes to the journal, the script also prints `Journal: wrote N line(s) 
 | `apps` | `total running not_running image_updates upgrades` | App counts |
 | `ups` | `enabled state` | UPS service state |
 | `nic` | `if oper speed rx_errors tx_errors rx_dropped rx_crc_errors carrier_changes` | Physical NICs only. Counters run since boot. |
-| `error` | `step` | A failed read |
+| `error` | `step`, then for smartctl steps `rc exit_status msg` or `rc jq_rc bytes msg` | A failed read. Middleware steps log only `step`. `rc` is smartctl's exit code. When jq read smartctl's JSON, `exit_status` is its `smartctl.exit_status` and `msg` is smartctl's first error or warning message, else its first message, else `-`. Without usable JSON, `jq_rc` is jq's exit code, `bytes` is the output size and `msg` is the first of smartctl's stderr, jq's stderr and the first line of smartctl's output. `msg` gets the `task_error` redaction. |
 | `summary` | `format=1 duration_s calls failed_calls disks smart_read lines` | Always last. It is the heartbeat. |
 
 | SMART protocol | Fields |
@@ -448,6 +450,13 @@ A Cloud Sync `task_error` line from the test fixtures:
 
 ```text
 event=task_error kind=cloudsync id=3 job=40075 state=FAILED error=EFAULT_Failed_to_sync:_Get_https://REDACTED@api.example.invalid/b2_REDACTED_401 source=log err_lines=6 log1=ERROR:_refresh_failed:_token_REDACTED_password_REDACTED_Authorization_REDACTED_REDACTED log2=ERROR:_key_REDACTED_rejected log3=ERROR:_Persoonlijke_kluis:_error_reading_source_directory:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid log4=ERROR:_Study/.../report.zip.a1bce14f.partial:_corrupted_on_transfer:_sizes_differ_src_OneDrive_root_104180_vs_dst_Local_file_system_at_/mnt/.../onedrive_65 log5=NOTICE:_Failed_to_copy_with_3_errors:_last_error_was:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid
+```
+
+Two failed SMART reads, with and without usable JSON:
+
+```text
+event=error step=smartctl:sdc rc=0 exit_status=2 msg=Smartctl_open_device:_/dev/sdc_failed:_No_such_device
+event=error step=smartctl:sdb rc=1 jq_rc=0 bytes=0 msg=sudo:_a_password_is_required_for_/dev/sdb
 ```
 
 ### Run It by Hand

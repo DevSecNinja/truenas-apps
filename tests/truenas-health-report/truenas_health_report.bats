@@ -18,6 +18,14 @@ setup() {
     mkdir -p "${BIN}" "${MOCK_DIR}"
     : >"${MOCK_CALLS}"
 
+    # TrueNAS cron runs jobs under sudo with "Defaults log_subcmds", and sudo
+    # 1.9.12 to 1.9.17p1 refuses any child process with an argument of 4096
+    # bytes or more (sudo GitHub issue #453). Every mock and jq do the same.
+    # shellcheck disable=SC2016 # expanded by the mocks
+    ARGV_GUARD='for a in "$@"; do [ "${#a}" -lt 4096 ] || { echo "sudo: argv string of ${#a} bytes" >&2; exit 126; }; done'
+    printf '#!/usr/bin/env bash\n%s\nexec %q "$@"\n' "${ARGV_GUARD}" "$(command -v jq)" >"${BIN}/jq"
+    chmod +x "${BIN}/jq"
+
     # shellcheck disable=SC2016 # expanded by the mock
     write_mock midclt '[ "$1" = call ] || exit 64
 [ "${2}" != "${MOCK_FAIL_METHOD:-}" ] || { echo "Traceback: middleware error" >&2; exit 1; }
@@ -50,7 +58,7 @@ exit "${MOCK_SMART_RC:-0}"'
 
 write_mock() {
     # shellcheck disable=SC2016 # expanded by the mock
-    printf '#!/usr/bin/env bash\nprintf "%s %%s\\n" "$*" >>"${MOCK_CALLS}"\n%s\n' "$1" "$2" >"${BIN}/$1"
+    printf '#!/usr/bin/env bash\n%s\nprintf "%s %%s\\n" "$*" >>"${MOCK_CALLS}"\n%s\n' "${ARGV_GUARD}" "$1" "$2" >"${BIN}/$1"
     chmod +x "${BIN}/$1"
 }
 
@@ -450,18 +458,40 @@ EOF
     report --no-log
     assert_failure 1
     assert_line "event=error step=replication.query"
-    assert_line "event=error step=smartctl:nvme0n1"
-    assert_line "event=error step=smartctl:sdc"
+    # Each failed SMART read says why: smartctl's exit code, then the JSON
+    # exit status and message, or jq's exit code and first error line (jq 1.6,
+    # as on TrueNAS, prints it without the "jq: " prefix).
+    assert_line --regexp "^event=error step=smartctl:nvme0n1 rc=0 jq_rc=[1-9][0-9]* bytes=8 msg=(jq:_)?parse_error:_Invalid_[^ ]*$"
+    assert_line "event=error step=smartctl:sdc rc=0 exit_status=2 msg=Smartctl_open_device:_/dev/sdc_failed:_No_such_device"
     refute_line --partial "event=smart dev=sdc"
     # The partial read keeps its data and is counted as a failure too.
     assert_line --partial "event=smart dev=sdb proto=ATA standby=false passed=true poh=31234"
-    assert_line "event=error step=smartctl:sdb"
+    assert_line "event=error step=smartctl:sdb rc=0 exit_status=4 msg=-"
     refute_line --partial "kind=replication"
     assert_line --partial "event=task kind=cloudsync"
     assert_line --partial "event=nic if=enp3s0"
     assert_line --regexp "^event=summary .* calls=13 failed_calls=4 disks=4 smart_read=1 "
     [[ "${stderr}" == *"ERROR replication.query failed."* ]]
     [[ "${stderr}" != *"Traceback"* ]]
+}
+
+@test "truenas-health-report: a smartctl that prints no JSON logs its exit code and stderr" {
+    # shellcheck disable=SC2016 # expanded by the mock
+    write_mock smartctl 'echo "sudo: a password is required for ${*: -1}" >&2
+exit 1'
+    report --no-log
+    assert_failure 1
+    assert_line "event=error step=smartctl:sdb rc=1 jq_rc=0 bytes=0 msg=sudo:_a_password_is_required_for_/dev/sdb"
+    assert_line "event=error step=smartctl:nvme0n1 rc=1 jq_rc=0 bytes=0 msg=sudo:_a_password_is_required_for_/dev/nvme0n1"
+    assert_line --regexp "^event=summary .* failed_calls=3 disks=4 smart_read=0 "
+    run printf '%s' "${stderr}"
+    assert_output --partial "ERROR smartctl:sdc failed (rc=1 jq_rc=0 bytes=0 msg=sudo:_a_password_is_required_for_/dev/sdc)."
+}
+
+@test "truenas-health-report: text_token logs - instead of unredacted text when jq fails" {
+    run bash -c 'source "$1"; jq() { return 1; }; text_token "password=PW-SECRET https://user:URL-SECRET@host.example.invalid/x"' _ "${SCRIPT}"
+    assert_success
+    assert_equal "${output}" "-"
 }
 
 @test "truenas-health-report: --no-smart skips smartctl" {

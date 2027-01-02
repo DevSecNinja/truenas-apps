@@ -182,11 +182,14 @@ F_DISKS='
 # mask: bit 0 (bad command line) or 1 (device did not open) means nothing
 # usable was read ("failed"); bit 1 with a standby message is a sleeping disk
 # ("ok"); bit 2 means a SMART command failed and the data may be incomplete
-# ("partial"). Bits 3 to 7 describe the disk's health, not the read.
+# ("partial"). Bits 3 to 7 describe the disk's health, not the read. A failed
+# or partial status line also carries why: the JSON exit status and
+# smartctl's first error or warning message (else its first message).
 F_SMART='
 def attr($id): [.ata_smart_attributes.table[]? | select(.id == $id) | .raw.value] | first | n;
 def standby: [.smartctl.messages[]?.string // empty] | any(test("STANDBY|SLEEP"; "i"));
 def bit($x; $n): (($x / $n) | floor) % 2 == 1;
+def why($x): "exit_status=\($x | n) msg=\([.smartctl.messages[]? | select(.severity != "information")] + [.smartctl.messages[]?] | first | .string? | msg)";
 def tests($type; $passed; $age):
     "test=\(if $type == null then "none" else ($type | tostring | ascii_downcase | split(" ")[0] | s) end)"
     + " test_passed=\($passed | s) test_age_h=\(if $age == null or $age < 0 then "-" else ($age | floor) end)";
@@ -194,9 +197,9 @@ def tests($type; $passed; $age):
 | (.device.protocol // null) as $p
 | (.power_on_time.hours // null) as $poh
 | if standby then "ok", "event=smart dev=\($dev) standby=true"
-  elif bit($x; 1) or bit($x; 2) then "failed"
+  elif bit($x; 1) or bit($x; 2) then "failed \(why($x))"
   else
-    (if bit($x; 4) then "partial" else "ok" end),
+    (if bit($x; 4) then "partial \(why($x))" else "ok" end),
     ("event=smart dev=\($dev) proto=\($p | s) standby=false passed=\(.smart_status.passed | s) poh=\($poh | n) temp=\(.temperature.current | n) "
     + (if $p == "ATA" then
         (.ata_smart_self_test_log.standard.table[0]? // null) as $t
@@ -295,6 +298,17 @@ parse_args() {
 
 priv() { "${SUDO[@]}" "$@"; }
 
+# jq_lib FILTER [jq options]: runs jq with JQ_LIB plus FILTER. The program goes
+# in through a file descriptor, never argv: TrueNAS cron runs jobs under sudo
+# with "Defaults log_subcmds", and sudo 1.9.12 to 1.9.17p1 then refuses to
+# start any child process with an argument or environment string of 4096
+# bytes or more (sudo GitHub issue #453). JQ_LIB plus F_SMART is over 6 KB.
+jq_lib() {
+    local filter="$1"
+    shift
+    jq "$@" -f <(printf '%s' "${JQ_LIB}${filter}")
+}
+
 # The only place that runs midclt. Refuses any method outside MW_ALLOWED.
 mw_call() {
     local method="$1" m
@@ -311,8 +325,16 @@ mw_call() {
 
 fail_step() {
     FAILED=$((FAILED + 1))
-    echo "ERROR ${1} failed." >&2
-    emit "event=error step=${1}"
+    echo "ERROR ${1} failed${2:+ (${2})}." >&2
+    emit "event=error step=${1}${2:+ ${2}}"
+}
+
+# One line of free text (stderr or non-JSON output) as a redacted msg token.
+# Prints "-" when jq itself fails, so unredacted text is never logged.
+text_token() {
+    local t
+    t="$(jq_lib msg -R -s -r --argjson now 0 <<<"${1:0:2000}" 2>/dev/null)" || t=""
+    printf '%s' "${t:--}"
 }
 
 # query METHOD ARGS FILTER [jq options]: runs one allowlisted method and pipes
@@ -328,7 +350,7 @@ query() {
     fi
     CALLS=$((CALLS + 1))
     QUERY_OUT=""
-    if ! out="$(mw_call "${method}" ${mw_args[@]+"${mw_args[@]}"} | jq -r --argjson now "${NOW}" "$@" "${JQ_LIB}${filter}")"; then
+    if ! out="$(mw_call "${method}" ${mw_args[@]+"${mw_args[@]}"} | jq_lib "${filter}" -r --argjson now "${NOW}" "$@")"; then
         fail_step "${method}"
         return 1
     fi
@@ -402,7 +424,7 @@ section_pools() {
 }
 
 section_disks() {
-    local rows dev line out status
+    local rows dev line out status json rc err jq_rc detail err_file
     local -a devs=()
     # extra.pools joins the pool name, which disk.query leaves out by default.
     query disk.query '[[], {"extra": {"pools": true}}]' "${F_DISKS}" || return
@@ -421,22 +443,40 @@ section_disks() {
         if ! command -v smartctl >/dev/null 2>&1; then
             fail_step smartctl
         else
+            # stderr of smartctl (sudo or exec errors; smartctl itself reports
+            # in the JSON) and of jq goes to a temp file, so a failed read can
+            # say why.
+            err_file="$(mktemp 2>/dev/null)" || err_file=/dev/null
             for dev in ${devs[@]+"${devs[@]}"}; do
+                json="$(priv smartctl -n standby -j -a "/dev/${dev}" 2>"${err_file}")"
+                rc=$?
+                err="$(head -c 2000 "${err_file}")"
                 # smartctl's exit status is a bit mask that is often non-zero
                 # on healthy disks, so F_SMART reads it from the JSON.
-                out="$({ priv smartctl -n standby -j -a "/dev/${dev}" 2>/dev/null || true; } |
-                    jq -r --argjson now "${NOW}" --arg dev "${dev}" "${JQ_LIB}${F_SMART}")" || out=""
+                out="$(printf '%s' "${json}" |
+                    jq_lib "${F_SMART}" -r --argjson now "${NOW}" --arg dev "${dev}" 2>"${err_file}")"
+                jq_rc=$?
                 status="${out%%$'\n'*}"
-                case "${status}" in
+                [ "${jq_rc}" -eq 0 ] || status=""
+                detail="${status#* }"
+                case "${status%% *}" in
                 ok | partial)
                     SMART_READ=$((SMART_READ + 1))
                     emit_lines "${out#*$'\n'}"
                     # A partial read still logs its data, but counts as a failure.
-                    [ "${status}" = ok ] || fail_step "smartctl:${dev}"
+                    [ "${status}" = ok ] || fail_step "smartctl:${dev}" "rc=${rc} ${detail}"
                     ;;
-                *) fail_step "smartctl:${dev}" ;;
+                failed) fail_step "smartctl:${dev}" "rc=${rc} ${detail}" ;;
+                *)
+                    # No usable JSON. The first error comes from smartctl's
+                    # stderr, else jq's, else the first line of the output.
+                    [ -n "${err}" ] || err="$(head -c 2000 "${err_file}")"
+                    [ -n "${err}" ] || err="${json%%$'\n'*}"
+                    fail_step "smartctl:${dev}" "rc=${rc} jq_rc=${jq_rc} bytes=${#json} msg=$(text_token "${err}")"
+                    ;;
                 esac
             done
+            [ "${err_file}" = /dev/null ] || rm -f -- "${err_file}"
         fi
     fi
     query cronjob.query "" "${F_SMART_SCHEDULE}" && emit_lines "${QUERY_OUT}"
@@ -478,7 +518,7 @@ emit_task_rows() {
 read_job_log() {
     [[ "$1" =~ ^[0-9]{1,12}$ ]] || return 1
     priv tail -c 1048577 -- "${JOBS_DIR}/$1.log" 2>/dev/null |
-        jq -R -s -r --argjson now "${NOW}" "${JQ_LIB}(if utf8bytelength > 1048576 then sub(\"^[^\\n]*\\n?\"; \"\") else . end) | errlines(5)"
+        jq_lib "(if utf8bytelength > 1048576 then sub(\"^[^\\n]*\\n?\"; \"\") else . end) | errlines(5)" -R -s -r --argjson now "${NOW}"
 }
 
 section_apps() {
