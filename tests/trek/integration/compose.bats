@@ -504,7 +504,7 @@ ${TREK_REPO_ROOT}/services/trek/compose.yaml"
 	run yq -r '.networks | to_entries | map(select(.key | test("^api-")) | .value.ipam.config[0].subnet) | sort | join(",")' \
 		"${TREK_REPO_ROOT}/services/_bootstrap/compose.yaml"
 	assert_output "${allowlist}"
-	assert_output --regexp '^172\.30\.100\.(32|40|48|56|160|168|176|184)/29(,172\.30\.100\.(32|40|48|56|160|168|176|184)/29)*$'
+	assert_output --regexp '^172\.30\.100\.(32|40|48|56|160|168|176|184|224)/29(,172\.30\.100\.(32|40|48|56|160|168|176|184|224)/29)*$'
 	run yq -r '.services.traefik.ports[] | select(test("8446"))' \
 		"${TREK_REPO_ROOT}/services/traefik/compose.yaml"
 	assert_output ""

@@ -24,6 +24,8 @@ filtering proxy. No browser version exception is active.
 | App listener | Fixed internal port `5000`; no host-published port |
 | API access | Behind the same SSO middleware as the entire UI; the monitor router does not reach it |
 | Monitoring | Container health checks and Gatus with email, Home Assistant webhook and Apprise relay alerts; see [Monitoring](#monitoring) |
+| Notifications | Page changes go to Slack `#watch` through the Apprise relay over `api-changedetection`; see [Apprise: Senders](apprise.md#senders) |
+| Private destinations | changedetection refuses private and reserved addresses for watches and notifications. `ALLOW_IANA_PRIVATE_HOSTS=apprise.internal-api` exempts only the relay's gateway hostname, which resolves to Traefik's `172.30.100.230` on `api-changedetection`. The setting is app-wide, so a Basic HTTP watch could also fetch that hostname; only the owner configures watches, and the default browser fetcher goes through its Squid proxy, which denies private addresses |
 
 An application API key does not bypass Traefik SSO. An optional application
 password can be configured under **Settings** as an additional control; this
@@ -108,6 +110,7 @@ or profile-related manual shutdown is required for this transition.
 
 | Network | Members and purpose |
 | - | - |
+| `api-changedetection` | Internal, IPv4-only, `172.30.100.224/29`, created by `_bootstrap`; the [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) path for notifications to the [Apprise](apprise.md) relay. The app and Traefik are its only long-running members |
 | `changedetection-browser` | App, Chrome, and browser proxy; private, internal, IPv4-only CDP and HTTP proxy traffic |
 | `changedetection-browser-egress` | Browser proxy only; outbound connections to permitted public websites |
 | `changedetection-frontend` | App and Traefik; UI/API traffic and app egress |
@@ -203,7 +206,10 @@ stderr (about 4.3k a day) are unchanged. To debug a watch, set
 This is the only SOPS variable. There are **no generated bootstrap secrets**
 and no database-encryption passphrase. The application generates its own
 session/API secrets in persisted state. Preserve that state rather than
-attempting to recreate these values in the environment.
+attempting to recreate these values in the environment. The Apprise sender
+password is not in this file: it lives in `services/apprise/secret.sops.env`
+and in the notification URL stored in the datastore; see
+[Apprise: Senders](apprise.md#senders).
 
 Use the [SOPS editing workflow](../CONTRIBUTING.md#safe-human-review) for
 configuration changes. Never commit decrypted `.env` or datastore contents.
@@ -212,7 +218,7 @@ configuration changes. Never commit decrypted `.env` or datastore contents.
 
 | Host path | Container path | Classification and contents |
 | - | - | - |
-| `./data` | `/datastore` | **Critical mutable file state**: global/watch/tag JSON files, `secret.txt`, history snapshots, and screenshots |
+| `./data` | `/datastore` | **Critical mutable file state**: global/watch/tag JSON files, `secret.txt`, notification URLs including the Apprise sender login, history snapshots, and screenshots |
 
 Changing the default fetcher does not remove existing screenshots/history or
 rewrite persisted watch settings.
@@ -331,7 +337,22 @@ source /mnt/vm-pool/apps/scripts/aliases.sh
         screenshot, and a diff after a change.
     - Explicitly select the browser fetcher for existing Basic HTTP watches
         where wanted; do not silently rewrite stored watch settings.
-    - Configure a notification destination and send a test notification.
+    - After the
+        [Apprise sender rollout](apprise.md#changedetection-sender-rollout),
+        open **Settings > Notifications** and remove any `mailto://` or other
+        email URL from the **Notification URL List**: page changes no longer
+        go by email (D340). Add the Apprise relay URL, with
+        `APPRISE_CHANGEDETECTION_PASSWORD` from
+        `services/apprise/secret.sops.env` as `<password>`:
+
+        ```text
+        apprise://changedetection:<password>@apprise.internal-api:8446/changedetection?tags=alerts&version=1
+        ```
+
+        Click **Send test notification** and confirm it arrives in `#watch`.
+        The test doesn't submit the form, so click **Save** afterwards, or
+        the new URL and the removed email URL are lost. See
+        [Apprise: Senders](apprise.md#senders).
     - Optionally set an application password under **Settings**; do not look
         for a new-user account flow.
 6. Verify init completed, proxy/Chrome/app health checks pass, and

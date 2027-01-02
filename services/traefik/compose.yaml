@@ -127,6 +127,12 @@ services:
         ipv4_address: 172.30.100.190
         aliases:
           - apprise.internal-api
+      # Internal API gateway for changedetection's notifications to the
+      # Apprise relay (POST only).
+      api-changedetection:
+        ipv4_address: 172.30.100.230
+        aliases:
+          - apprise.internal-api
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
@@ -335,6 +341,9 @@ networks:
     external: true
   api-gatus:
     name: api-gatus
+    external: true
+  api-changedetection:
+    name: api-changedetection
     external: true
   # Internal network (no internet route); Immich deviates from the
   # <app>-frontend naming because Docker cannot flip an existing network to

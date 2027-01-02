@@ -22,6 +22,8 @@
 #     and Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - api-gatus: internal network shared only by Gatus and Traefik's
 #     internal-api entrypoint (Internal API gateway consumer network)
+#   - api-changedetection: internal network shared only by changedetection and
+#     Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - warehouse-backend: internal network shared by the warehouse stack and vmagent
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
@@ -141,6 +143,7 @@ services:
       api-dawarich:
         ipv4_address: 172.30.100.61
       api-gatus:
+      api-changedetection:
       warehouse-backend:
     mem_limit: 64m
     pids_limit: 10
@@ -253,6 +256,19 @@ networks:
       config:
         - subnet: 172.30.100.184/29
           ip_range: 172.30.100.184/30
+  # Internal API gateway consumer network for changedetection: its
+  # page-change notifications reach the Apprise relay only through Traefik's
+  # internal-api entrypoint (router apprise-api-changedetection). Traefik
+  # takes 172.30.100.230, outside the dynamic range.
+  api-changedetection:
+    name: api-changedetection
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.224/29
+          ip_range: 172.30.100.224/30
   warehouse-backend:
     name: warehouse-backend
     enable_ipv6: false

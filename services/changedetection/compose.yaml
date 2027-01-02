@@ -65,6 +65,11 @@ services:
       PLAYWRIGHT_BROWSER_TYPE: chromium
       FAST_PUPPETEER_CHROME_FETCHER: "false"
       DISABLE_VERSION_CHECK: "true"
+      # changedetection refuses private and reserved destinations. This lets
+      # only the Apprise relay's hostname through (the api-changedetection
+      # gateway, 172.30.100.230; never link-local), for notifications and
+      # watches alike. Without it every Slack notification is refused.
+      ALLOW_IANA_PRIVATE_HOSTS: apprise.internal-api
       # The app defaults to DEBUG: browser-choice lines on every page load
       # (health checks included) and each fetch step. INFO keeps INFO,
       # WARNING and ERROR lines.
@@ -85,6 +90,8 @@ services:
     networks:
       - changedetection-frontend
       - changedetection-browser
+      # Internal; page-change notifications via http://apprise.internal-api:8446.
+      - api-changedetection
     mem_limit: ${MEM_LIMIT:-1024m}
     pids_limit: 100
     security_opt:
@@ -275,3 +282,9 @@ networks:
     name: changedetection-browser-egress
     enable_ipv6: false
     driver: bridge
+  # Created by _bootstrap (internal, fixed subnet for Traefik's allowlist):
+  # notifications reach the Apprise relay only through the internal-api
+  # entrypoint.
+  api-changedetection:
+    name: api-changedetection
+    external: true

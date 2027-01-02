@@ -32,6 +32,7 @@ http:
           - "172.30.100.48/29" # api-trek-export
           - "172.30.100.56/29" # api-dawarich
           - "172.30.100.184/29" # api-gatus
+          - "172.30.100.224/29" # api-changedetection
     # Encoded characters in the request path (Traefik checks the escaped path
     # only, never the query string). The https and http entrypoints reject
     # %00 and %5C for every router; traefik.yml documents why the other five

@@ -59,8 +59,10 @@ services:
     environment:
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
       SLACK_CHANNEL_ID: ${SLACK_CHANNEL_ID:-}
+      SLACK_WATCH_CHANNEL_ID: ${SLACK_WATCH_CHANNEL_ID:-}
       APPRISE_GATUS_PASSWORD: ${APPRISE_GATUS_PASSWORD:-}
       APPRISE_ALERTMANAGER_PASSWORD: ${APPRISE_ALERTMANAGER_PASSWORD:-}
+      APPRISE_CHANGEDETECTION_PASSWORD: ${APPRISE_CHANGEDETECTION_PASSWORD:-}
       PYTHONDONTWRITEBYTECODE: "1"
     command:
       - "python3"
@@ -115,7 +117,10 @@ services:
       APPRISE_REMINDER_ENABLED: "no"
       APPRISE_PRUNE_ENABLED: "no"
       APPRISE_HTTP_REDIRECTS: "no"
-      APPRISE_RECURSION_MAX: "0"
+      # One hop: changedetection's bundled Apprise client sends
+      # X-Apprise-Recursion-Count 1. Apprise itself can only deliver to
+      # Slack, so no request can loop back into an Apprise server.
+      APPRISE_RECURSION_MAX: "1"
       APPRISE_WORKER_COUNT: "1"
       STRICT_MODE: "yes"
       IPV4_ONLY: "yes"
@@ -185,6 +190,19 @@ services:
       - "traefik.http.routers.apprise-api-gatus.service=apprise-svc"
       - "traefik.http.routers.apprise-api-gatus.observability.accesslogs=true"
       - "traefik.http.routers.apprise-api-gatus.observability.metrics=true"
+      ## Internal API gateway: changedetection -> Apprise. changedetection
+      ## calls http://apprise.internal-api:8446 over its api-changedetection
+      ## network with the Apprise API v1 path form, POST on its own key only.
+      - >-
+        traefik.http.routers.apprise-api-changedetection.rule=Host(`apprise.internal-api`) &&
+        ClientIP(`172.30.100.224/29`) &&
+        Method(`POST`) &&
+        Path(`/notify/changedetection`)
+      - "traefik.http.routers.apprise-api-changedetection.entrypoints=internal-api"
+      - "traefik.http.routers.apprise-api-changedetection.middlewares=chain-internal-api-apprise@file"
+      - "traefik.http.routers.apprise-api-changedetection.service=apprise-svc"
+      - "traefik.http.routers.apprise-api-changedetection.observability.accesslogs=true"
+      - "traefik.http.routers.apprise-api-changedetection.observability.metrics=true"
       ## Gatus: an anonymous /status must get 401 (up, and auth still on)
       - "gatus.url=http://172.30.100.6:8444/status"
       - "gatus.headers.Host=apprise.${DOMAINNAME}"
