@@ -35,6 +35,7 @@ The setup follows
 | - | - |
 | [AdGuard Home](https://adguard.com/en/adguard-home/overview.html) | DNS filtering and ad blocking with Unbound resolver |
 | [AirTrail](services/airtrail.md) | Self-hosted flight log with a read-only TREK integration; **image gate cleared by an owner-accepted exception** |
+| [Apprise](services/apprise.md) | One-way alert relay to Slack behind per-sender logins; **image gate cleared by owner-approved exceptions** |
 | [Bitwarden Lite](https://bitwarden.com/help/install-and-deploy-lite/) | Self-hosted password manager (SQLite-backed, single container) |
 | [changedetection.io](https://changedetection.io/) | Website change monitoring with browser fetching and notifications |
 | [Cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) | Cloudflare Tunnel agent for exposing services via edge network |
@@ -146,6 +147,7 @@ vm-pool/apps          # root — holds the git repo
 vm-pool/apps/services      # parent for all app datasets
 vm-pool/apps/services/adguard
 vm-pool/apps/services/airtrail      # not provisioned yet (pending PR #1397)
+vm-pool/apps/services/apprise       # not provisioned yet
 vm-pool/apps/services/bitwarden
 vm-pool/apps/services/changedetection
 vm-pool/apps/services/dawarich
