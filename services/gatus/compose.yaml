@@ -208,7 +208,22 @@ services:
       - path: ../shared/env/db-backup.env
     labels:
       - "dccd.backup-jobs=01"
+    # A run takes about two seconds, but `up --wait` only checks this service
+    # after Compose has started every service, and fails one that has already
+    # exited, even with code 0 (#1513). A successful run therefore stays up
+    # until MIN_RUNTIME_SECONDS have passed; a failed run exits at once and
+    # fails the deployment. dccd.sh -B waits for it to exit.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |-
+        /container/entrypoint || exit $$?
+        remaining=$$((MIN_RUNTIME_SECONDS - SECONDS))
+        if [ "$${remaining}" -gt 0 ]; then
+          sleep "$${remaining}"
+        fi
     environment:
+      MIN_RUNTIME_SECONDS: "30"
       MODE: MANUAL
       MANUAL_RUN_FOREVER: "FALSE"
       SETUP_TYPE: MANUAL
@@ -249,8 +264,7 @@ services:
       - ./backups/db-backup:/backup
     # The image's own probe: the backup binary starts and prints its version.
     # Probe every second while starting: Docker's first probe otherwise comes
-    # after `interval`, and `up --wait` fails a one-shot that already exited
-    # (#1513). A run takes about two seconds, most of it container init.
+    # after `interval`.
     healthcheck:
       test:
         - CMD

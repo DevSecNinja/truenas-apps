@@ -1101,10 +1101,13 @@ The `./data` directory and the dataset stay in place.
     printed list first.
 - Purge when `compose.yaml` has a `*-db-backup` service and `./backups/db-backup`
     has no completed dump. A completed dump is a non-empty file newer than
-    48 hours with a non-empty sibling `<dump>.sha1`. When the service declares
-    `dccd.backup-jobs`, every listed job needs its own such dump, matched by the
-    engine prefix of its `DBnn_TYPE` (for example `pgsql_` and `redis_`). Files ending in `.sha1`,
-    `.log`, `.tmp`, or `.part` do not count. Override with `--skip-backup-check`.
+    48 hours with a non-empty sibling `<dump>.sha1`, or an nfrastack/db-backup
+    v5 `.age` artifact whose `<dump>.json` sidecar reports `status: ok`. When
+    the service declares `dccd.backup-jobs`, every listed job needs its own such
+    dump, matched by the engine prefix of its `DBnn_TYPE` (for example `pgsql_`
+    and `redis_`). A job without `DBnn_TYPE` is a v5 job: its JSON sidecar must
+    name the job `dbNN`. Files ending in `.sha1`, `.json`, `.log`, `.tmp`, or
+    `.part` do not count. Override with `--skip-backup-check`.
 - Purge when `services/<app>/compose.yaml` is missing, because backups cannot
     be classified. Verify a fresh backup manually, then pass `--skip-backup-check`.
 - A live or dry purge run from inside `services/<app>` (the shell would keep the

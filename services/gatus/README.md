@@ -147,7 +147,8 @@ The main `config/config.yaml` is git-tracked and copied into `data/sidecar-confi
 | Network | `gatus-backend` only (internal, no egress) |
 | Version check | Disabled (`check_new_version.enabled: false`) |
 | Hardening | `cap_drop: ALL` plus `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID` and `SETGID`; `no-new-privileges`; the root filesystem stays writable because the init step writes `/etc` |
-| Health check | `/app/dbb version` with `start_period: 60s` and `start_interval: 1s` ([#1513](https://github.com/DevSecNinja/truenas-apps/issues/1513)) |
+| Health check | `/app/dbb version` with `start_period: 60s` and `start_interval: 1s` |
+| Minimum runtime | A wrapper entrypoint keeps a successful run up until `MIN_RUNTIME_SECONDS` (30) have passed. `up --wait` checks this service only after every service has started and fails one that has already exited, even with code `0` ([#1513](https://github.com/DevSecNinja/truenas-apps/issues/1513)). A failed run exits at once, so the deployment fails. `dccd.sh -B` waits for the exit |
 
 - **No email notifications.** The sidecar joins only the internal `gatus-backend` network, so the SMTP settings of the old v4 sidecar could never reach a mail server. A failed run surfaces through `dccd.sh -B`, which fails the deployment and reports it to the Gatus `docker-compose-cd` endpoint.
 - **Key custody.** The matching private identity (`AGE-SECRET-KEY-PQ-1...`) is held in 1Password only, and there is no break-glass key. Losing that entry makes every v5 artifact unrecoverable. The owner accepted this risk on 2027-01-01. Never copy the identity to svlnas.
@@ -160,13 +161,14 @@ The main `config/config.yaml` is git-tracked and copied into `data/sidecar-confi
 
 Recorded 2027-01-01 with local rootless Podman 5.8.6 on Windows, Docker Compose v5.4.0 and a throwaway post-quantum key. This is not host evidence.
 
-- The actual compose file (`gatus-db-upgrade`, `gatus-db`, `gatus-db-backup`) and `config/db-backup.yml`: `up -d --wait` returned `0`. The sidecar became healthy and exited `0`, with one `status=started` and one `status=complete` for `job=db01`, no error or execution-journal lines, and the version check logged as disabled.
+- The actual compose file (`gatus-db-upgrade`, `gatus-db`, `gatus-db-backup`) and `config/db-backup.yml`: `up -d --wait` returned `0` with the sidecar still running and healthy. It exited `0` about 30 seconds later, with one `status=started` and one `status=complete` for `job=db01`, no error or execution-journal lines, and the version check logged as disabled.
 - Permissions: the artifact was `600 3103:3103`; the backup directory and `.dbb` were `700 3103:3103`. No plaintext file was written.
 - The `dccd.sh` `verify_v5_artifacts` helper, run verbatim in the sidecar's image with `--volumes-from ...:ro --network none`, returned OK. The 1959-character recipient matched the env file.
 - age 1.4.0 decrypted the artifact with the throwaway identity and both SHA1s matched. The dump restored into a fresh PostgreSQL 18.7 with its sentinel row, bigint extremes, 5000 rows and foreign key intact.
-- A second run against the existing output directory succeeded and left two artifacts. A wrong database password exited `1` with `status=failed`.
+- A second run against the existing output directory succeeded and left two artifacts.
 - Capabilities, each dropped in turn: without `CHOWN`, `DAC_OVERRIDE`, `SETUID` or `SETGID` the run fails; without `FOWNER` it succeeds but leaves `.dbb` at `755` instead of `700`.
-- Caveat: Podman probes health immediately, while Docker waits for the first probe, which is why `start_interval: 1s` is set. This is not yet verified on the TrueNAS host's Docker and Compose.
+- A wrong database password exited `1` with `status=failed` about 5 seconds after start, without waiting for the minimum runtime.
+- Caveat: Podman probes health immediately, while Docker waits for the first probe. The minimum runtime covers both, but it is not yet verified on the TrueNAS host's Docker and Compose.
 
 #### Host Verification
 
