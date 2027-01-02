@@ -33,22 +33,30 @@ programs() {
     [ "$(programs '["CMD-SHELL", "curl -sf http://x/ | grep -q ok; true && exec node check.js"]')" = "/bin/sh curl grep node " ]
 }
 
+@test "operators inside quoted arguments do not split the command" {
+    [ "$(programs "[\"CMD-SHELL\", \"curl -sf http://x/ | grep -Eq 'UP|READY;OK'\"]")" = "/bin/sh curl grep " ]
+    [ "$(programs '["CMD-SHELL", "python3 -c \"import a; a.run()\" || exit 1"]')" = "/bin/sh python3 " ]
+}
+
 @test "a string test is CMD-SHELL and variable assignments before a command are skipped" {
     [ "$(programs '"PGPASSWORD=\"${DB_PASSWORD}\" psql -h 127.0.0.1 -tAc SELECT"')" = "/bin/sh psql " ]
 }
 
-@test "a command word that needs expansion is reported, and NONE runs nothing" {
+@test "a command word that needs expansion is reported, in CMD and CMD-SHELL, and NONE runs nothing" {
     [ "$(programs '["CMD-SHELL", "$HEALTH_CMD --quiet"]')" = "/bin/sh ?\$HEALTH_CMD " ]
+    [ "$(programs '["CMD", "${HEALTHCHECK_BIN}", "--quiet"]')" = "?\${HEALTHCHECK_BIN} " ]
     [ -z "$(programs '["NONE"]')" ]
 }
 
-@test "a bare name is found in a bin directory and an absolute path through merged /usr" {
-    printf '%s\n' bin usr/bin/sh usr/local/bin/node opt/app/check >"${WORK}/files"
+@test "a bare name is found in a bin directory and /bin or /sbin through merged /usr" {
+    printf '%s\n' bin usr/bin/sh usr/sbin/ip usr/local/bin/node opt/app/check usr/opt/app/other >"${WORK}/files"
     image_has "${WORK}/files" node
     image_has "${WORK}/files" /bin/sh
+    image_has "${WORK}/files" /sbin/ip
     image_has "${WORK}/files" /opt/app/check
     run ! image_has "${WORK}/files" wget
     run ! image_has "${WORK}/files" /opt/app/missing
+    run ! image_has "${WORK}/files" /opt/app/other
 }
 
 @test "a changed image fails without the healthcheck's program and passes with it, unchanged images are not read" {

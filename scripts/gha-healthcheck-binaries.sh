@@ -7,10 +7,11 @@
 # healthcheck ran, and the container went unhealthy after deploy (#1973).
 #
 # A CMD test runs its first word. A CMD-SHELL test runs /bin/sh and the first
-# word of each command (split on ; && || |); shell builtins and VAR=value
-# prefixes are skipped. A word with $, quotes or backticks can't be checked
-# statically and is reported, as is an image crane can't read (dhi.io needs a
-# login). A bare name is looked up in the usual bin and sbin directories.
+# word of each command (split on ; && || | outside quotes); shell builtins and
+# VAR=value prefixes are skipped. A word with $, quotes or backticks can't be
+# checked statically and is reported, as is an image crane can't read (dhi.io
+# needs a login). A bare name is looked up in the usual bin and sbin
+# directories, an absolute /bin or /sbin path also under merged /usr.
 set -euo pipefail
 
 BUILTINS=" : . [ [[ cd echo eval exit export false printf read set test true type "
@@ -23,9 +24,16 @@ healthcheck_programs() {
     local segment word
     mapfile -t test < <(jq -r 'if type == "string" then "CMD-SHELL", . else .[] end' <<<"$1")
     case "${test[0]:-NONE}" in
-    CMD) printf '%s\n' "${test[1]:-?}" ;;
+    CMD)
+        word="${test[1]:-}"
+        # Compose interpolates ${VAR} at deploy time; its value is unknown here.
+        [[ -n "${word}" && "${word}" != *[\$\'\"\`]* ]] || word="?${word}"
+        printf '%s\n' "${word}"
+        ;;
     CMD-SHELL)
         printf '/bin/sh\n'
+        # The sed empties quoted strings before splitting, so an operator inside
+        # one (grep -E 'A|B') doesn't split the command.
         while IFS= read -r segment; do
             read -ra words <<<"${segment}"
             for word in "${words[@]}"; do
@@ -35,7 +43,7 @@ healthcheck_programs() {
                 printf '%s\n' "${word}"
                 break
             done
-        done < <(sed -E 's/(\|\||&&|[;|])/\n/g' <<<"${test[*]:1}")
+        done < <(sed -E "s/'[^']*'/''/g; s/\"[^\"]*\"/\"\"/g; s/(\|\||&&|[;|])/\n/g" <<<"${test[*]:1}")
         ;;
     *) ;; # NONE, or no test: nothing runs.
     esac
@@ -44,9 +52,11 @@ healthcheck_programs() {
 # Succeeds when the file list (paths without a leading /) has PROGRAM.
 image_has() {
     local listing="$1" program="$2" dir patterns=()
-    if [[ "${program}" == /* ]]; then
+    if [[ "${program}" == /bin/* || "${program}" == /sbin/* ]]; then
         # Merged /usr: /bin/sh is usr/bin/sh behind a bin -> usr/bin symlink.
         patterns=(-e "${program#/}" -e "usr/${program#/}")
+    elif [[ "${program}" == /* ]]; then
+        patterns=(-e "${program#/}")
     else
         for dir in "${BIN_DIRS[@]}"; do patterns+=(-e "${dir}/${program}"); done
     fi
