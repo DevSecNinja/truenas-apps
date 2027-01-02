@@ -2357,6 +2357,11 @@ or other automated agents. The
 [Dozzle MCP server documentation](services/dozzle.md#mcp-server) covers the
 reasoning, data exposure decision, client setup and validation.
 
+### Memos MCP Router
+
+The header-gated `memos-mcp-rtr` route for Copilot app agents is documented in
+[Memos: MCP Server](services/memos.md#mcp-server).
+
 ### AirTrail MCP Router
 
 The `airtrail-mcp-rtr` router (priority 110) takes priority over the browser
