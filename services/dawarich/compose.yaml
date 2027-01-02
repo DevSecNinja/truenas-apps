@@ -117,7 +117,7 @@ services:
       - ./data/redis:/redis
 
   dawarich:
-    image: docker.io/freikin/dawarich:1.25.0@sha256:fdab10079b4cb8f2eacbcf1f929e0b5070d7a2ee9f8e03c1e1465fcc4be2dd85
+    image: docker.io/freikin/dawarich:1.26.0@sha256:f6e803b5326119508e4e4014232e8b736d61e234161af151de0411d9def0b108
     container_name: dawarich
     entrypoint:
       - "web-entrypoint.sh"
@@ -285,7 +285,7 @@ services:
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
 
   dawarich-sidekiq:
-    image: docker.io/freikin/dawarich:1.25.0@sha256:fdab10079b4cb8f2eacbcf1f929e0b5070d7a2ee9f8e03c1e1465fcc4be2dd85
+    image: docker.io/freikin/dawarich:1.26.0@sha256:f6e803b5326119508e4e4014232e8b736d61e234161af151de0411d9def0b108
     container_name: dawarich-sidekiq
     entrypoint:
       - "sidekiq-entrypoint.sh"
