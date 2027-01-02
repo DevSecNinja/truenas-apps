@@ -981,3 +981,86 @@ vulnerabilities:
       rating: low
     risk: low
     expired_at: 2027-03-21
+  # TubeSync (services/tubesync): ghcr.io/meeb/tubesync:v0.20.2@sha256:e6073aeab387f12a972279b2cb43940dabb97240b48cd61e6189a66a127b8f77
+  # (linux/amd64 sha256:13d79b457a4f4e5c4d96ef216b4637c89678fc4b52d374816110aed43cd52c3d).
+  # The owner accepted the three fixable HIGH MariaDB client findings on
+  # 2027-01-01 (D352); Trivy reports each on libmariadb3 and mariadb-common. Each entry is pinned to this image's result target
+  # through paths and to the exact package version through purls (Trivy ANDs
+  # them), so the next TubeSync release, a rebuilt image or a new finding is
+  # reported again. Approval record in services/tubesync/README.md.
+  - id: CVE-2026-101679
+    paths:
+      - "ghcr.io/meeb/tubesync:v0.20.2@sha256:e6073aeab387f12a972279b2cb43940dabb97240b48cd61e6189a66a127b8f77 (debian 13.8)"
+    purls:
+      - "pkg:deb/debian/libmariadb3@11.8.9%2Bds-0%2Bdeb13u1?arch=amd64&distro=debian-13.8&epoch=1"
+      - "pkg:deb/debian/mariadb-common@11.8.9%2Bds-0%2Bdeb13u1?arch=all&distro=debian-13.8&epoch=1"
+    statement: >-
+      libmariadb3 and mariadb-common, the MariaDB client library and its config,
+      bundled for the optional mysqlclient driver.
+      This deployment uses SQLite (DATABASE_CONNECTION unset) and never opens a
+      MySQL connection. Owner-accepted 2027-01-01 (D352); approval record in
+      services/tubesync/README.md.
+    impact: >-
+      MySQL client programs: an unauthenticated network attacker can hang or repeatedly crash a MySQL client or server process
+      (denial of service).
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: the Python processes load libmariadb3 because the image
+        imports the mysqlclient driver, but TubeSync uses SQLite and never opens a
+        MySQL connection or runs MySQL replication. The only router is behind
+        Forward Auth and Pocket ID.
+      exploitation: Not in CISA KEV; EPSS 0.0048 (2026-12-31).
+      rating: low
+    risk: low
+    expired_at: 2027-03-31
+  - id: CVE-2026-101775
+    paths:
+      - "ghcr.io/meeb/tubesync:v0.20.2@sha256:e6073aeab387f12a972279b2cb43940dabb97240b48cd61e6189a66a127b8f77 (debian 13.8)"
+    purls:
+      - "pkg:deb/debian/libmariadb3@11.8.9%2Bds-0%2Bdeb13u1?arch=amd64&distro=debian-13.8&epoch=1"
+      - "pkg:deb/debian/mariadb-common@11.8.9%2Bds-0%2Bdeb13u1?arch=all&distro=debian-13.8&epoch=1"
+    statement: >-
+      libmariadb3 and mariadb-common, the MariaDB client library and its config,
+      bundled for the optional mysqlclient driver.
+      This deployment uses SQLite (DATABASE_CONNECTION unset) and never opens a
+      MySQL connection. Owner-accepted 2027-01-01 (D352); approval record in
+      services/tubesync/README.md.
+    impact: >-
+      MySQL replication component: an attacker with network access can change data replicated over a MySQL connection.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: the Python processes load libmariadb3 because the image
+        imports the mysqlclient driver, but TubeSync uses SQLite and never opens a
+        MySQL connection or runs MySQL replication. The only router is behind
+        Forward Auth and Pocket ID.
+      exploitation: Not in CISA KEV; EPSS 0.0034 (2026-12-31).
+      rating: low
+    risk: low
+    expired_at: 2027-03-31
+  - id: CVE-2026-101796
+    paths:
+      - "ghcr.io/meeb/tubesync:v0.20.2@sha256:e6073aeab387f12a972279b2cb43940dabb97240b48cd61e6189a66a127b8f77 (debian 13.8)"
+    purls:
+      - "pkg:deb/debian/libmariadb3@11.8.9%2Bds-0%2Bdeb13u1?arch=amd64&distro=debian-13.8&epoch=1"
+      - "pkg:deb/debian/mariadb-common@11.8.9%2Bds-0%2Bdeb13u1?arch=all&distro=debian-13.8&epoch=1"
+    statement: >-
+      libmariadb3 and mariadb-common, the MariaDB client library and its config,
+      bundled for the optional mysqlclient driver.
+      This deployment uses SQLite (DATABASE_CONNECTION unset) and never opens a
+      MySQL connection. Owner-accepted 2027-01-01 (D352); approval record in
+      services/tubesync/README.md.
+    impact: >-
+      MySQL replication component: an attacker with network access can take over a MySQL server process through replication.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: the Python processes load libmariadb3 because the image
+        imports the mysqlclient driver, but TubeSync uses SQLite and never opens a
+        MySQL connection or runs MySQL replication. The only router is behind
+        Forward Auth and Pocket ID.
+      exploitation: Not in CISA KEV; EPSS 0.0031 (2026-12-31).
+      rating: low
+    risk: low
+    expired_at: 2027-03-31
