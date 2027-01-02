@@ -561,7 +561,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3127 | `svc-app-openclaw` | openclaw, openclaw-init, openclaw-mcp-install, openclaw-config-check | No |
 | 3120 | `svc-app-outline` | outline-db-backup† | No |
 | 3133 | `svc-app-pocket-id` | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned) | Read-only backup guard (`./config`) |
-| 3151 | `svc-app-sure` | sure, sure-worker; sure-init ownership target (not provisioned yet) | No |
+| 3151 | `svc-app-sure` | sure, sure-worker, sure-db-backup process; sure-init ownership target (not provisioned yet) | No |
 | 3100 | `svc-app-traefik` | traefik, traefik-init | Yes (`./config`) |
 | 3105 | `svc-app-tfa` | traefik-forward-auth, init | No (`./data`) |
 | 3134 | `svc-app-trek` | trek, trek-db-backup process; trek-init ownership target | Read-only backup wrapper (`./config`) |

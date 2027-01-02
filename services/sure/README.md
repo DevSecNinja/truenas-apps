@@ -2,16 +2,15 @@
 
 [Sure](https://github.com/we-promise/sure) is a self-hosted personal finance
 and budgeting app, the community fork of Maybe Finance. It tracks accounts,
-transactions, budgets and net worth. This stack is layer 1 of
+transactions, budgets and net worth. This stack is layers 1 and 2 of
 [#1845](https://github.com/DevSecNinja/truenas-apps/issues/1845): the app,
-its worker, Redis and PostgreSQL on svlnas, with native Pocket ID sign-in
-behind Forward Auth.
+its worker, Redis, PostgreSQL and an encrypted database backup on svlnas, with
+native Pocket ID sign-in behind Forward Auth.
 
 <!-- dprint-ignore -->
-!!! warning "No real financial data before database backups"
-    Layer 1 has no database backup sidecar. `./data/db` is protected by ZFS
-    snapshots only. Do not put real financial data in Sure until layer 2 (the
-    encrypted `sure-db-backup` sidecar, #1845) is merged and has run once.
+!!! warning "Real financial data only after the first backup"
+    Put real financial data in Sure only after `sure-db-backup` has completed
+    successfully once on the host. See [Database Backup](#database-backup).
 
 ## Why
 
@@ -25,7 +24,7 @@ behind Forward Auth.
 ## Compose Files
 
 - `services/sure/compose.yaml`:
-    init, web, worker, Redis, database upgrade and database.
+    init, web, worker, Redis, database upgrade, database and database backup.
 - `services/sure/secret.sops.env`:
     encrypted secrets.
 - `services/traefik/compose.yaml`: joins the external `sure-frontend` network
@@ -67,6 +66,7 @@ flowchart LR
     Web -->|"sure-backend"| Redis["sure-redis"]
     Worker["sure-worker"] -->|"sure-backend"| DB
     Worker -->|"sure-backend"| Redis
+    Backup["sure-db-backup"] -->|"sure-backend"| DB
 ```
 
 ### Services
@@ -82,6 +82,7 @@ All images are digest-pinned in Compose. Every container sets
 | `sure-redis` | `dhi.io/redis:8.12.2-debian13` | Sidekiq queue and Rails cache with `requirepass`; no RDB or AOF. Same digest as AdGuard and Outline |
 | `sure-db-upgrade` | `docker.io/pgautoupgrade/pgautoupgrade:18.6-alpine` | One-shot, `network_mode: none`; starts as root to upgrade the data directory when needed |
 | `sure-db` | `docker.io/library/postgres:18.6-alpine` | Read-only root, tmpfs `/tmp` and `/run`, `--data-checksums`; starts as root and drops to its image user |
+| `sure-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | One-shot `backup-now` after `sure` is healthy; backend network only, `restart: "no"`, memory `512m`, PIDs `100`. The s6-overlay image starts as root with a writable root (documented exception: no `cap_drop`, no `read_only`) and runs the job as image-local `surebackup` (`3151:3151`). See [Database Backup](#database-backup) |
 
 The image user is `rails` (`1000`). Compose runs the web app and worker as
 `svc-app-sure` (`3151:3151`) instead, which owns `./data/storage`.
@@ -90,7 +91,7 @@ The image user is `rails` (`1000`). Compose runs the web app and worker as
 
 | Network | Type | Members and purpose |
 | - | - | - |
-| `sure-backend` | `internal: true`, IPv6 off | Web app, worker, Redis and database |
+| `sure-backend` | `internal: true`, IPv6 off | Web app, worker, Redis, database and backup |
 | `sure-frontend` | `internal: true`, IPv6 off | `sure` and Traefik. Traefik carries alias `id.${DOMAINNAME}`, so Sure reaches the Pocket ID issuer through Traefik. No internet egress |
 
 The Sure stack owns both networks. Traefik references `sure-frontend` as an
@@ -115,16 +116,100 @@ All paths live in the `vm-pool/apps/services/sure` dataset, which
 
 | Host path | Container path | Classification | Protection |
 | - | - | - | - |
-| `./data/db` | `/var/lib/postgresql` | Database | ZFS layers only; no database backup until #1845 layer 2 (rollout rule below) |
-| `./data/storage` | `/rails/storage` | Critical mutable file state: Active Storage uploads (imported statements, attachments) | ZFS layers |
+| `./data/db` | `/var/lib/postgresql` | Database | Encrypted dumps by `sure-db-backup` in `./backups/db-backup`, plus ZFS layers |
+| `./data/storage` | `/rails/storage` | Critical mutable file state: Active Storage uploads (imported statements, attachments) | ZFS layers only; not in the database dump |
+| `./backups/db-backup` | `/backup` (`sure-db-backup`) | Backup artifacts: GPG-encrypted, ZSTD-compressed dumps with SHA1 sidecars; 48-hour retention | ZFS layers |
 | none (Redis) | none | Sidekiq queue and Rails cache, not persisted | None needed; a lost queued job is retried from the UI |
-
-**Rollout rule:** layer 1 has no database backup; use synthetic data only
-until layer 2 of #1845 merges and its encrypted `sure-db-backup` sidecar has
-completed successfully once.
 
 See the
 [Persistent State Inventory](../BACKUP.md#persistent-state-inventory-beyond-application-level-backups).
+
+## Database Backup
+
+`sure-db-backup` writes one encrypted PostgreSQL dump of `sure` per full
+`dccd.sh` deployment. It uses the same nfrastack image and pattern as
+AirTrail's sidecar; see
+[Application-Level Database Backups](../BACKUP.md#application-level-database-backups).
+
+| Setting | Value |
+| - | - |
+| Trigger | `backup-now` with `MODE=MANUAL` and `MANUAL_RUN_FOREVER=FALSE`: one run per full `dccd.sh` deployment, after `sure` is healthy, so `db:prepare` has migrated the schema |
+| Format | `DEFAULT_COMPRESSION=ZSTD`, `DEFAULT_CHECKSUM=SHA1`, `DEFAULT_ENCRYPT=TRUE` with `DEFAULT_ENCRYPT_PASSPHRASE=${DB_ENC_PASSPHRASE}` (GPG symmetric) |
+| Output | `./backups/db-backup/pgsql_sure_sure-db_*.sql.zst.gpg` with a `.sha1` sidecar, mounted at `/backup` |
+| Retention | `DEFAULT_CLEANUP_TIME=2880` (48 hours) |
+| Source | `DB01_TYPE=pgsql`, host `sure-db`, database and user `sure`, password `${SURE_DB_PASSWORD}` |
+| Network | `sure-backend` only; `ENABLE_NOTIFICATIONS=FALSE` |
+| Identity | Image-local `surebackup`, UID and GID `3151` (same as `svc-app-sure`) |
+
+The image ignores `USER_DBBACKUP`/`GROUP_DBBACKUP`
+([#1382](https://github.com/DevSecNinja/truenas-apps/issues/1382)).
+`CONTAINER_INIT_PRE_COMMAND` creates the `surebackup` user and group and checks
+their IDs; `DBBACKUP_USER`/`DBBACKUP_GROUP` select them. On a mismatch the
+container exits with `ERROR: Invalid Sure backup identity`. Like AirTrail's
+sidecar, the s6-overlay image starts as root with a writable root filesystem;
+see the
+[nfrastack exception](../ARCHITECTURE.md#volume-permissions-init-container-pattern).
+
+`dccd-all` runs `dccd.sh -B` by default. The check discovers every
+`*-db-backup` container and fails the deploy if one exited non-zero or its
+last run is stale; see [How They Run](../BACKUP.md#how-they-run).
+
+The dump covers only the database. `./data/storage` (Active Storage uploads)
+stays covered only by the ZFS storage layers. Redis holds nothing to back up.
+
+### Restore
+
+The engine-generic steps are in
+[Restore a Database Dump](../BACKUP.md#restore-a-database-dump). For Sure:
+
+1. Pause the scheduled DCCD job, as in [First-Run Setup](#first-run-setup),
+    so a deployment does not restart the app. Then stop `sure` and
+    `sure-worker` so nothing writes to the database.
+2. Pick the newest
+    `./backups/db-backup/pgsql_sure_sure-db_*.sql.zst.gpg` and verify its
+    `.sha1` sidecar.
+3. Decrypt with `DB_ENC_PASSPHRASE`, decompress, and pipe the SQL into
+    `psql -h sure-db -U sure -d sure`:
+
+    ```sh
+    gpg --batch --pinentry-mode loopback --passphrase "<DB_ENC_PASSPHRASE>" \
+      -d pgsql_sure_sure-db_<timestamp>.sql.zst.gpg \
+      | zstd -dc \
+      | psql -h sure-db -U sure -d sure
+    ```
+
+    `psql` must run where `sure-db` resolves, on `sure-backend`. The synthetic
+    test restored into an empty scratch database; restoring over existing
+    tables was not tested.
+
+4. Restore into the same or a newer Sure version; missing migrations run when
+    the web app starts (`db:prepare`). Keep the same `SURE_SECRET_KEY_BASE`
+    and `SURE_AR_ENCRYPTION_*` keys, or encrypted columns stay unreadable.
+5. For uploads, restore `./data/storage` from a ZFS snapshot taken at the same
+    time as the dump; see
+    [Selective File Restore](../BACKUP.md#selective-file-restore).
+6. Start the stack, then check `GET /up`, Pocket ID sign-in and the accounts.
+    Re-enable the DCCD job.
+
+### Synthetic Evidence
+
+Tested on 2027-01-02 on rootless Podman with synthetic secrets, using the
+Compose file from this branch (Redis swapped for
+`docker.io/library/redis:8.12-alpine`, because the test VM has no `dhi.io`
+login):
+
+- The web app migrated the schema and became healthy. A synthetic family was
+    created with `bin/rails runner`.
+- `sure-db-backup` exited `0` in about 2 seconds and wrote a 47 KB
+    `pgsql_sure_sure-db_*.sql.zst.gpg`, its `.sha1` sidecar and a `latest-`
+    link, owned by `3151:3151` with mode `0600`.
+- `sha1sum -c` passed, and the dump did not contain the family name in clear
+    text.
+- The dump was decrypted with the passphrase, decompressed and restored into
+    an empty scratch PostgreSQL `18.6`. Source and restore matched: 1
+    synthetic family, 522 schema migrations and 166 public tables.
+
+No backup or restore has run on the TrueNAS host yet.
 
 ## Adoption Status (2026-12-30)
 
@@ -160,6 +245,7 @@ until the owner fills them; see [First-Run Setup](#first-run-setup).
 
 | Variable | Kind | Purpose |
 | - | - | - |
+| `DB_ENC_PASSPHRASE` | Random (32 bytes) | GPG passphrase of the `sure-db-backup` dumps |
 | `DOMAINNAME` | User-supplied | Base domain for routing, host authorization and OIDC URLs |
 | `SURE_AR_ENCRYPTION_DETERMINISTIC_KEY` | Random (32 bytes) | `ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY` |
 | `SURE_AR_ENCRYPTION_KEY_DERIVATION_SALT` | Random (32 bytes) | `ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT` |
@@ -170,15 +256,21 @@ until the owner fills them; see [First-Run Setup](#first-run-setup).
 | `SURE_REDIS_PASSWORD` | Random (24 bytes) | Redis `requirepass`, embedded in `REDIS_URL`; must stay hex or alphanumeric |
 | `SURE_SECRET_KEY_BASE` | Random (64 bytes) | Rails `SECRET_KEY_BASE` |
 
-`sure-init` refuses to start the stack while any value is empty, `CHANGE_ME`
-or `GENERATE`, or while `SURE_REDIS_PASSWORD` contains a non-alphanumeric
-character.
+`sure-init` refuses to start the stack while any value, including
+`DB_ENC_PASSPHRASE`, is empty, `CHANGE_ME` or `GENERATE`, or while
+`SURE_REDIS_PASSWORD` contains a non-alphanumeric character.
 
 <!-- dprint-ignore -->
 !!! danger "Encryption keys are data dependencies"
     Set `SURE_SECRET_KEY_BASE` and the three `SURE_AR_ENCRYPTION_*` keys
     before the first start and never change them afterwards. Changing them
     invalidates sessions and makes encrypted columns unreadable.
+
+<!-- dprint-ignore -->
+!!! warning "Keep the backup passphrase"
+    Every dump needs `DB_ENC_PASSPHRASE` to decrypt. Without it the dumps are
+    useless. Keep the passphrase as long as any dump may be needed; its SOPS
+    file and the TrueNAS snapshots cover it.
 
 ## Pocket ID Sign-In
 
@@ -234,7 +326,7 @@ Custom App creates. Until it exists, a scheduled DCCD run records a Traefik
 deploy failure while the running containers keep serving. Before merging,
 pause the scheduled DCCD job (**System → Advanced Settings → Cron Jobs**, edit
 the `dccd.sh` job and clear **Enabled**) and wait until `pgrep -af dccd.sh`
-prints nothing. Re-enable the job after step 5.
+prints nothing. Re-enable the job after step 6.
 
 1. Before merge, on the Windows workstation, from the repository root with the
     SOPS age key, create the [Pocket ID client](#pocket-id-sign-in) and fill
@@ -247,8 +339,17 @@ prints nothing. Re-enable the job after step 5.
 
     The first command replaces each `GENERATE` sentinel with lowercase hex,
     which keeps the Redis password alphanumeric. The second prompts for each
-    value. Commit the re-encrypted file to the pull request branch.
-2. After merge, pull and decrypt, limited to Sure:
+    value. Commit the re-encrypted file to the pull request branch. These
+    secrets were filled on 2 January 2027 with layer 1.
+2. Before the layer 2 merge, on the Windows workstation from the repository
+    root, generate the backup passphrase on the layer 2 pull request branch:
+
+    ```powershell
+    Invoke-SopsOp -Mode Generate -File services/sure/secret.sops.env -Variable DB_ENC_PASSPHRASE=32
+    ```
+
+    Commit the re-encrypted file to the pull request branch.
+3. After merge, pull and decrypt, limited to Sure:
 
     ```sh
     dccd-app sure
@@ -256,14 +357,14 @@ prints nothing. Re-enable the job after step 5.
 
     Expected: dccd reports that the TrueNAS app config directory for `sure` is
     missing and skips the app. Do not run `dccd-all` first.
-3. Provision the `svc-app-sure` account, group and dataset:
+4. Provision the `svc-app-sure` account, group and dataset:
 
     ```sh
     cd /mnt/vm-pool/apps
     sudo bash scripts/truenas-prep-app.sh sure
     ```
 
-4. In the TrueNAS UI, create a Custom App named **`sure`** with:
+5. In the TrueNAS UI, create a Custom App named **`sure`** with:
 
     ```yaml
     include:
@@ -271,13 +372,19 @@ prints nothing. Re-enable the job after step 5.
     services: {}
     ```
 
-5. Deploy all apps so Traefik joins `sure-frontend`:
+6. Deploy all apps so Traefik joins `sure-frontend`, then check that
+    `sure-db-backup` exited `0` and wrote a dump:
 
     ```sh
     dccd-all
+    sudo docker inspect sure-db-backup --format '{{.State.ExitCode}}'
+    sudo ls -l /mnt/vm-pool/apps/services/sure/backups/db-backup
     ```
 
-6. App first run:
+    Expected: `dccd-all` passes its backup check, `docker inspect` prints
+    `0`, and the listing shows a `pgsql_sure_sure-db_*.sql.zst.gpg` file.
+
+7. App first run:
     1. Open `https://sure.${DOMAINNAME}`, pass Forward Auth and choose
         **Sign in with Pocket ID**. The first sign-in creates the first
         account (family).
@@ -299,8 +406,8 @@ prints nothing. Re-enable the job after step 5.
         password field, the Gatus Sure endpoint is green and `sudo docker ps`
         shows the Sure containers healthy.
 
-    Import real ING exports only after layer 2 is merged and
-    `sure-db-backup` has completed successfully once (#1845).
+    Import real ING CSV exports only after step 6 showed a successful
+    `sure-db-backup` run.
 
 ## Validation Evidence (2026-12-30)
 
@@ -327,8 +434,6 @@ Not covered: Pocket ID sign-in, Traefik and Forward Auth.
 
 ## Not in This Layer
 
-- Encrypted database backups with the `sure-db-backup` sidecar (#1845
-    layer 2).
 - OpenClaw read-only integration with a `read`-scoped API key (#1845
     layer 3).
 - Enable Banking bank sync (optional).
@@ -341,8 +446,8 @@ Not covered: Pocket ID sign-in, Traefik and Forward Auth.
 - Migrations run on web start (`db:prepare`). `sure` uses `stop-first`
     replacement, so migrations finish before a replacement serves traffic;
     the worker starts only after the web app is healthy.
-- Take a ZFS snapshot before an upgrade, and a fresh database dump once
-    layer 2 is in place.
+- Before an upgrade, take a ZFS snapshot and confirm that a recent
+    `sure-db-backup` dump exists in `./backups/db-backup`.
 - Every new digest needs a fresh image-gate check before it is pinned.
 - Treat a PostgreSQL major-version change as a database migration; see
     [Database Upgrades](../DATABASE-UPGRADES.md).
