@@ -140,8 +140,8 @@ services:
       - 'gatus.conditions=["[STATUS] == 204", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
-  # Pocket ID backup-only risk exception expires 2026-12-21; see README.
-  # TODO: [pocket-id] @DevSecNinja review the exact backup exception before 2026-12-21; replace or explicitly re-review it without silently renewing or stopping backups.
+  # Pocket ID backup-only risk exception expires 2027-01-13 (renewed by D172); see README.
+  # TODO: [pocket-id] @DevSecNinja review the exact backup exception before 2027-01-13; replace or explicitly re-review it without silently renewing or stopping backups.
   # s6 rewrites system configuration, so its root filesystem remains writable.
   # The root supervisor needs only ownership, identity-switching, and signal
   # capabilities; the database source is read-only and the job has no network.

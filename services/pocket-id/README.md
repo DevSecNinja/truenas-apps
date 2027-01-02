@@ -408,6 +408,37 @@ and residual dated-findings uncertainty for **Pocket ID backup only**.
 It covers the backup job only; app/init clearance and the
 [bootstrap decision](#bootstrap-decision-2026-11-22) are separate records.
 
+**Renewal 2026-12-31 (D172):** @DevSecNinja, **2026-12-31**, verbatim:
+"D172 yes". This renews the exception unchanged until **2027-01-13**, the
+same expiry as the warehouse backup exception
+([#1342](https://github.com/DevSecNinja/truenas-apps/pull/1342)), with no
+automatic renewal. Scope, findings and residual risk below are unchanged.
+The original 2026-12-21 expiry lapsed before this renewal, so backups between
+those dates ran outside an accepted exception.
+
+The renewal ends the legacy-format allowance, so the record now carries the
+[required statement](../ARCHITECTURE.md#exception-risk-statements).
+The ratings are the agent's assessment of the unchanged scope; the owner
+approved the renewal, not new ratings.
+
+```text
+Status:            APPROVED by the owner in chat, 2026-12-31 (D172, quoted above); renewal of the 2026-11-21 acceptance
+Image:             docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412 (linux/amd64)
+Covers:            unsupported 4.9.2 tag and the dated 2026-11-21 Trivy findings below, for pocket-id-db-backup job 01 only
+Does not cover:    app or init images, other stacks, other digests or platforms, v5, new relevant findings
+Impact:            high; a compromised job runs as root with DAC_OVERRIDE, can read identity data and plaintext backup scratch, and can tamper with backup output
+Exposure:          isolated; scripts/image-exposure.sh 2026-12-31: network_mode none, no router, no published port, egress none
+Reachability:      musl CVE-2026-107891 regcomp: job scripts use fixed patterns, no database-row regex input found; sudo CVE-2026-96512: no NOTBEFORE/NOTAFTER policy in the inspected sudoers
+Exploitation:      CISA KEV no for both (catalog 2026.12.30); EPSS CVE-2026-107891 0.00549, CVE-2026-96512 0.00321 (2026-12-30)
+Likelihood:        low; isolated run-and-exit job with a read-only source and no reachable path identified
+Risk:              medium; high impact combined with low likelihood
+Compensating:      network_mode none, read-only source, cap_drop ALL plus six named caps, no-new-privileges, guard checks, encrypted output
+Expiry:            2027-01-13, no automatic renewal
+Approved by:       DevSecNinja (owner), chat decision "D172 yes"
+Approval date:     2026-12-31
+Review date:       2027-01-13
+```
+
 The approval originated on November 21. The November 22 environment change
 removed inherited app secrets/domain from the backup job: a least-secret
 reduction, not a new or broader exception. The scope below includes that reduction.
@@ -460,7 +491,7 @@ review and actual coherent full-schema live-SQLite, same-key/JWKS encrypted
 recovery, retention and fail-closed tests.
 
 **Owner/action:** the Compose TODO assigns **@DevSecNinja** review **before
-2026-12-21**, tracked in [#1008](https://github.com/DevSecNinja/truenas-apps/issues/1008).
+2027-01-13** (renewed by D172), tracked in [#1008](https://github.com/DevSecNinja/truenas-apps/issues/1008).
 Record a qualified replacement, a fresh explicit exception review,
 or controlled rollback/retirement preserving independent recovery.
 Expiry removes exception clearance for first or continued use; it does **not

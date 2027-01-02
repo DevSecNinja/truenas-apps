@@ -232,7 +232,7 @@ services:
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
   # v4's writable-root s6 risk is accepted only for this exact job/artifact
-  # through 2026-12-22 (README); the owner must review it by that date.
+  # through 2027-01-13 (renewed by D172; README); the owner must review it by that date.
   trek-db-backup:
     image: docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
     container_name: trek-db-backup

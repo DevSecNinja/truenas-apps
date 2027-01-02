@@ -1884,10 +1884,10 @@ procedure and upstream source references pinned to the audited mobile commit.
 [post-merge steps](services/trek.md#post-merge-deployment). The owner created
 the dedicated confidential Pocket ID client on 2026-12-12. Live sign-in checks
 are optional post-deploy checks (user decision 2026-12-12). Pocket's backup
-exception expires 2026-12-21 and does not cover TREK.
+exception expires 2027-01-13 (renewed by D172) and does not cover TREK.
 TREK's separate [backup-only exception](services/trek.md#temporary-backup-risk-exception-2026-11-22)
 records @DevSecNinja's **2026-11-22** acceptance; the coordinator-defined scope
-expires **2026-12-22**, with owner review by that date and no automatic renewal.
+was renewed by D172 to **2027-01-13**, with owner review by that date and no automatic renewal.
 The `5.3.0` app image change also requires immediate owner review under that
 exception. Expiry removes clearance without automatically stopping backups.
 Unbound resolves `trek.${DOMAINNAME}` to `${IP_SVLNAS}`, shared Traefik joins
@@ -1897,7 +1897,7 @@ account and dataset. No service has a Compose profile.
 | Component | Access and isolation |
 | - | - |
 | `trek` | `trek-frontend` and internal `api-trek` ([Internal API gateway](#internal-api-gateway)); no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; native Pocket ID OIDC only |
-| `trek-db-backup` | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22) |
+| `trek-db-backup` | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2027-01-13](services/trek.md#temporary-backup-risk-exception-2026-11-22) |
 | `trek-export` | Internal `api-trek-export` only ([Internal API gateway](#internal-api-gateway)); reaches TREK only through router `trek-api-trek-export`; no host ports; direct `3137:3137`, read-only root, dropped capabilities, private `/tmp` |
 | `trek-export-init` | No network; validates `TREK_API_KEY`, then prepares only `./data/export` and `./data/state` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE` |
 | `trek-init` | No network; validates secrets, then prepares only runtime data paths with `CHOWN`, `FOWNER`, `DAC_OVERRIDE` |
