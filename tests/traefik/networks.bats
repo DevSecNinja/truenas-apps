@@ -204,3 +204,21 @@ services/a/compose.yaml: default (172.30.100.64/29) overlaps services/b/compose.
 services/c/compose.svlazext.yaml: azure-backend (172.30.100.80/29) overlaps services/c/compose.yaml: nas-backend (172.30.100.80/29)
 EOF
 }
+
+@test "changedetection trusts X-Forwarded-* only from Traefik's static frontend address" {
+    local app="${REPO_ROOT}/services/changedetection/compose.yaml"
+    local traefik="${REPO_ROOT}/services/traefik/compose.yaml"
+    local ip subnet ip_range addr first last
+    ip="$(yq -r '.services.traefik.networks."changedetection-frontend".ipv4_address' "${traefik}")"
+    subnet="$(yq -r '.networks."changedetection-frontend".ipam.config[0].subnet' "${app}")"
+    ip_range="$(yq -r '.networks."changedetection-frontend".ipam.config[0].ip_range' "${app}")"
+    assert_equal "$(yq -r '.services.changedetection.environment.USE_X_SETTINGS_TRUSTED_PROXIES' "${app}")" "${ip}"
+    # Inside the pinned subnet, outside Docker's dynamic range.
+    run ipv4_range "${ip}/32"
+    assert_success
+    addr="${output% *}"
+    read -r first last < <(ipv4_range "${subnet}")
+    [ "${addr}" -gt "${first}" ] && [ "${addr}" -lt "${last}" ]
+    read -r first last < <(ipv4_range "${ip_range}")
+    [ "${addr}" -gt "${last}" ]
+}

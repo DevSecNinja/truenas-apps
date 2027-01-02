@@ -1652,6 +1652,13 @@ obtains the current endpoint on each connection. IPv4-only control matches
 the shared launcher's relay. Keep the subnet/range, Chrome address, and app
 driver URL coordinated.
 
+`changedetection-frontend` is pinned to `172.30.100.8/29` (dynamic range
+`172.30.100.8/30`) so Traefik's static `172.30.100.14` can be the app's only
+trusted proxy. With `USE_X_SETTINGS=1`, changedetection.io then accepts
+`X-Forwarded-*` only from Traefik (`USE_X_SETTINGS_TRUSTED_PROXIES`). Keep the
+subnet, Traefik's `ipv4_address` and that setting in step;
+`tests/traefik/networks.bats` checks them.
+
 `DEFAULT_FETCH_BACKEND=html_webdriver` selects browser fetching with
 `${FETCH_WORKERS:-2}` adjustable workers. Startup waits for successful init
 and healthy Chrome. Existing Basic HTTP watch settings are not automatically

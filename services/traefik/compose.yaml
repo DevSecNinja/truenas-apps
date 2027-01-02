@@ -67,7 +67,9 @@ services:
     networks:
       traefik-backend:
       adguard-frontend:
+      # changedetection trusts X-Forwarded-* only from this static address.
       changedetection-frontend:
+        ipv4_address: 172.30.100.14
       dawarich-frontend:
       echo-server-frontend:
       excalidraw-frontend:
