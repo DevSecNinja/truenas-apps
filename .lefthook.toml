@@ -101,9 +101,9 @@ run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/trek-export"
 glob = ["services/trek-export/**", "tests/trek-export/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.apprise-tests]
-# Fast offline guard: Apprise render-script validation, hardening and its single monitor router.
+# Fast offline guard: Apprise render-script validation, hardening, its routers and the Gatus sender.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/apprise"
-glob = ["services/apprise/**", "tests/apprise/**", "tests/setup_libs.sh"]
+glob = ["services/apprise/**", "services/*/compose*.yaml", "services/gatus/config/config.yaml", "services/traefik/config/rules/middlewares.yml", "tests/apprise/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.monitoring-router-tests]
 # Monitoring-entrypoint routers serve only their Gatus health path. Offline once tests/libs exists.

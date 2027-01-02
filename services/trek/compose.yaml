@@ -229,7 +229,7 @@ services:
       - "gatus.headers.Host=trek.${DOMAINNAME}"
       - 'gatus.client={"ignore-redirect": true}'
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
-      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]'
 
   # v4's writable-root s6 risk is accepted only for this exact job/artifact
   # through 2026-12-22 (README); the owner must review it by that date.

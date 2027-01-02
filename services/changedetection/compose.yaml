@@ -132,7 +132,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444/static/favicons/favicon-32x32.png"
       - "gatus.headers.Host=changedetection.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 2000"]'
-      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]'
 
   # Public-only browser with a fail-closed Chromium version guard.
   changedetection-chrome:

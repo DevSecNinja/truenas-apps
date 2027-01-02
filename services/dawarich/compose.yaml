@@ -282,7 +282,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444/api/v1/health"
       - "gatus.headers.Host=dawarich.${DOMAINNAME}"
       - "gatus.conditions=[\"[STATUS] == 200\", \"[BODY].status == ok\", \"[RESPONSE_TIME] < 2000\"]"
-      - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
+      - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}, {\"type\": \"n8n\"}]"
 
   dawarich-sidekiq:
     image: docker.io/freikin/dawarich:1.25.0@sha256:fdab10079b4cb8f2eacbcf1f929e0b5070d7a2ee9f8e03c1e1465fcc4be2dd85

@@ -46,7 +46,10 @@ Owner decisions of 2026-12-30:
     see [Slack App](#slack-app).
 - `services/apprise/secret.sops.env`: encrypted secrets; see [Secrets](#secrets).
 - `services/traefik/compose.yaml`: Traefik joins the external
-    `apprise-frontend` network.
+    `apprise-frontend` and `api-gatus` networks.
+- `services/_bootstrap/compose.yaml`: creates `api-gatus`.
+- `services/gatus/config/config.yaml`: Gatus's `n8n` alert provider; see
+    [Senders](#senders).
 - `truenas-apps.json`: registry key `apprise` (account `svc-app-apprise`,
     `admin_group_member: false`).
 - `tests/apprise/compose.bats`: offline checks, run by the `apprise-tests`
@@ -63,7 +66,7 @@ senders reach Apprise, each through its own
 | - | - |
 | Web UI | None |
 | Ports | None published |
-| Senders | One `apprise-api-<consumer>` router each on the `internal-api` entrypoint; see [Access Model](#access-model) |
+| Senders | One `apprise-api-<consumer>` router per sender on the `internal-api` entrypoint; `apprise-api-gatus` is live. See [Access Model](#access-model) and [Senders](#senders) |
 | Gatus | Router `apprise-monitor` on the internal `monitoring` entrypoint; see [Health and Monitoring](#health-and-monitoring) |
 | Homepage | `Apprise` tile (`sh-apprise-light`) in the Infrastructure group, description "Alert relay to Slack" |
 
@@ -145,6 +148,10 @@ All networks set `enable_ipv6: false` and have no fixed subnet.
 | `apprise-proxy-out` | Bridge | `apprise-egress-proxy` only: the proxy's route out |
 | None | `network_mode: none` | `apprise-init`, `apprise-config` |
 
+Traefik reaches `apprise` over `apprise-frontend` for every router. Senders
+never join `apprise-frontend`: Gatus reaches Traefik over its own `api-gatus`
+network, which `_bootstrap` creates, and Traefik forwards the call to Apprise.
+
 ### Volumes
 
 | Host path | Container path | Owner |
@@ -205,6 +212,20 @@ logs the key name on failures, for example `using KEY: gatus`. Key names are
 not secrets. Rendering removed a sender's files when its password was emptied,
 and validation rejected malformed inputs without printing their values.
 
+The Gatus path was verified end to end on 2026-12-30 in a second disposable
+Podman test: Traefik v3.7.21 with the `apprise-api-gatus` rule copied
+verbatim, Gatus v5.38.0, the Apprise stack with the Slack target and synthetic
+secrets.
+
+| Request | Result |
+| - | - |
+| Gatus `n8n` alert for a synthetic failing endpoint | Traefik routed it from `172.30.100.187` through `apprise-api-gatus` to Apprise, which reached Slack through the proxy. Slack rejected the synthetic token, and Gatus logged the `424` (`Failed to send to Slack`) |
+| Another key's path, `GET`, or `/status` through the gateway | `404` from Traefik |
+| A caller outside `api-gatus` | `404` from Traefik |
+| Correct path without the login | `401` from Apprise |
+
+`APPRISE_GATUS_PASSWORD` never appeared in any log.
+
 The exposure tier is `isolated` by the documented
 [derivation rules](../ARCHITECTURE.md#exposure-tiers-and-likelihood): there is
 no router on a client entrypoint and no published port, and `monitoring` and
@@ -254,22 +275,37 @@ user-supplied. Passwords use letters and digits only.
 | `DOMAINNAME` | Shared value | `Host` of the monitor router and the Gatus `Host` header |
 | `SLACK_BOT_TOKEN` | Slack app, **Install App** page | Bot User OAuth Token (`xoxb-...`); only Apprise holds it. The renderer rejects any other token type |
 | `SLACK_CHANNEL_ID` | Slack channel details | ID of `#alerts` (`C...`, or `G...` for a private channel), not its name. The only destination |
-| `APPRISE_GATUS_PASSWORD` | Added by the Gatus sender PR | Login for key `gatus`; 32 to 128 letters and digits; the same value is in Gatus's own secret file |
+| `APPRISE_GATUS_PASSWORD` | Owner-generated | Login for key `gatus`; 32 to 128 letters and digits; the same value must be in `services/gatus/secret.sops.env` |
 | `APPRISE_ALERTMANAGER_PASSWORD` | Added by the Alertmanager sender PR | Login for key `alertmanager`; same rules |
 
-None of the password variables are in `secret.sops.env` yet. Each sender's PR
-adds its password to both secret files.
+The Gatus sender uses `APPRISE_GATUS_PASSWORD`. The owner adds it to both
+secret files; see [Owner Setup](#owner-setup). Until then, Apprise renders no
+`gatus` key and Gatus's `n8n` alerts fail, while its email and Home Assistant
+alerts are unaffected. Each later sender's PR adds its password to both secret
+files the same way.
 
 ## Senders
 
 | Sender | Key | Path | Status |
 | - | - | - | - |
-| Gatus | `gatus` | `/notify/gatus` | Next PR: Slack through Apprise in addition to its current email and Home Assistant alerts |
+| Gatus | `gatus` | `/notify/gatus` | Live: Gatus's `n8n` alert provider posts to Slack through Apprise, in addition to its email and Home Assistant alerts |
 | Alertmanager | `alertmanager` | `/notify/alertmanager` | Later, with the alerting stack (#1660 to #1665, #1783). Email stays its direct backup receiver |
 
-**Gatus.** A new `api-gatus` network, `172.30.100.184/29` (dynamic
-`172.30.100.184/30`, Traefik `172.30.100.190`), and router
-`apprise-api-gatus`.
+**Gatus.** Gatus allows only one `custom` alert provider, which the Home
+Assistant webhook uses, so it sends to Apprise through its `n8n` provider, a
+plain JSON webhook `POST`. Email and the Home Assistant webhook don't depend on
+Apprise, so a broken relay never silences Gatus alerts. The alert lists and
+thresholds are in [Gatus: Alerting](gatus.md#alerting).
+
+| Part | Value |
+| - | - |
+| Gatus `webhook-url` | `http://gatus:${APPRISE_GATUS_PASSWORD}@apprise.internal-api:8446/notify/gatus?tag=alerts&:message=body` |
+| Login | URL userinfo, which Go's HTTP client sends as a Basic `Authorization` header, never in the request line. Traefik's access log drops the query string and the `Authorization` header |
+| Mapping | `:message=body` maps the n8n `message` field to the Apprise body; the title is `Home Lab: Gatus`; `tag=alerts` is the required tag |
+| Network | `api-gatus` from `_bootstrap`: internal, IPv4 only, `172.30.100.184/29`, dynamic `172.30.100.184/30`. Traefik joins at `172.30.100.190` with alias `apprise.internal-api` |
+| Router | `apprise-api-gatus` on `internal-api`: ``Host(`apprise.internal-api`) && ClientIP(`172.30.100.184/29`) && Method(`POST`) && Path(`/notify/gatus`)``, access logs and metrics on |
+| Chain | `chain-internal-api-apprise@file`: strict encoded characters, identity headers stripped, rate limit. No Host rewrite, because Apprise ignores `Host` |
+| Apprise | Still requires the `gatus` login on its locked key and the `alerts` tag |
 
 Home Assistant is not a sender: it posts to Slack through its own native
 integration (D308).
@@ -299,6 +335,16 @@ integration (D308).
     Fill in `DOMAINNAME=`, `SLACK_BOT_TOKEN=` (the `xoxb-` token) and
     `SLACK_CHANNEL_ID=` (the channel ID, not the name), then save and close
     the tab. The agent commits the re-encrypted file.
+6. For the Gatus sender, generate one random password of 32 to 128 letters
+    and digits, without symbols. Add the same value to both secret files:
+
+    ```powershell
+    Invoke-SopsOp -File services/apprise/secret.sops.env -Variable APPRISE_GATUS_PASSWORD
+    Invoke-SopsOp -File services/gatus/secret.sops.env -Variable APPRISE_GATUS_PASSWORD
+    ```
+
+    Fill in `APPRISE_GATUS_PASSWORD=` in each, then save and close the tab.
+    The agent commits both re-encrypted files.
 
 If the token leaks, follow [Backup and Recovery](#backup-and-recovery).
 
@@ -344,14 +390,43 @@ from `/mnt/vm-pool/apps/scripts/aliases.sh` must already be sourced.
 5. First-run checks:
     - `docker ps -a --filter name=apprise` shows `apprise` and
         `apprise-egress-proxy` healthy, and `apprise-config` exited with `0`.
-    - `docker logs apprise-config` prints no `ERROR`. With no sender yet it
-        prints `no sender password is set`.
+    - `docker logs apprise-config` prints no `ERROR`. Without a sender
+        password it prints `no sender password is set`.
     - Gatus shows the Apprise endpoint green.
     - The [egress verification](#egress-verification) prints a public
         address.
 
-The first real Slack message comes with the Gatus sender PR. See the
+See the
 [brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout).
+
+### Gatus Sender Rollout
+
+The Gatus sender needs `APPRISE_GATUS_PASSWORD` in both secret files (see
+[Owner Setup](#owner-setup)) and the `api-gatus` network before Traefik and
+Gatus redeploy. Traefik fails to start if an external network does not exist
+yet. If the app rollout above has not run yet, run step 1 here before its
+`dccd-all` step.
+
+1. Create `api-gatus`:
+
+    ```sh
+    dccd-app _bootstrap
+    ```
+
+2. Deploy everything else:
+
+    ```sh
+    dccd-all
+    ```
+
+    The changed `gatus.alerts` labels recreate the affected containers on
+    this run.
+3. Checks:
+    - `docker logs apprise-config` prints
+        `apprise-config: rendered keys gatus (one Slack channel, tag alerts)`.
+    - `docker network inspect api-gatus` lists `gatus` and `traefik`.
+    - On the next alert, the message reaches `#alerts`. If it doesn't, follow
+        [Gatus: Checking Apprise Relay Delivery](gatus.md#checking-apprise-relay-delivery).
 
 ## Health and Monitoring
 
@@ -359,7 +434,7 @@ The first real Slack message comes with the Gatus sender PR. See the
 | - | - |
 | `apprise` healthcheck | An anonymous `GET /status` on loopback returns `401`: nginx, gunicorn and Django are up, and auth is still required |
 | `apprise-egress-proxy` healthcheck | A request for a host that is not allowlisted is refused with `403` |
-| Gatus | `http://172.30.100.6:8444/status` with `Host: apprise.${DOMAINNAME}`; conditions `[STATUS] == 401` and response time below 1000 ms; alerts `email` and `custom`, like the other apps |
+| Gatus | `http://172.30.100.6:8444/status` with `Host: apprise.${DOMAINNAME}`; conditions `[STATUS] == 401` and response time below 1000 ms; alerts `email`, `custom` and `n8n`, like the other apps. While Apprise is down, its own alert reaches only email and Home Assistant |
 
 The monitor router `apprise-monitor` matches
 ``Host(`apprise.${DOMAINNAME}`) && Path(`/status`) && Method(`GET`)`` on the

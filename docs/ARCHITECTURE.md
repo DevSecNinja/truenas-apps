@@ -1027,15 +1027,15 @@ were retired from the repository on **2026-10-25** because they were unused.
 Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
-On full deployment, `_bootstrap` still creates `api-dawarich`, `api-openclaw`, `api-trek`, `api-trek-export`, `arr-egress`,
-`arr-stack-backend`, `dawarich-backend`, `iot-backend`, `openclaw-home-assistant`, and
-`warehouse-backend` through `arr-egress-init`, which attaches to all ten networks. Its egress validation
+On full deployment, `_bootstrap` still creates the shared networks declared in
+`services/_bootstrap/compose.yaml` through `arr-egress-init`, which attaches to
+each of them. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
 `${EGRESS_SUBNET}`, `${EGRESS_GATEWAY}`, and the required DNS/internet
 connectivity. Despite its name, this init container also creates networks
-needed by active Dawarich, IoT, OpenClaw, TREK, TREK exporter, and Warehouse services; it is not part of the
+needed by active services; it is not part of the
 retirement.
 
 The egress check logs only `OK` or `FAIL` with a fixed reason. It never prints
@@ -1195,6 +1195,11 @@ allows `POST` on `/oauth/token` and `POST` and `DELETE` on `/mcp`, because
 TREK scopes every MCP call by the machine client's read-only token. See
 [OpenClaw: TREK Access (Read-Only)](services/openclaw.md#trek-access-read-only).
 
+Apprise is a provider for Gatus: router `apprise-api-gatus` and chain
+`chain-internal-api-apprise`, `POST` only on `/notify/gatus`, for Gatus's
+alerts through the Apprise relay. Apprise ignores `Host`, so no Host rewrite is needed. See
+[Apprise: Senders](services/apprise.md#senders).
+
 ```mermaid
 flowchart LR
     TREK["trek"] -->|"api-trek"| EP["Traefik :8446 internal-api + ipAllowList"]
@@ -1208,6 +1213,9 @@ flowchart LR
     DWC["dawarich, dawarich-sidekiq"] -->|"api-dawarich"| EP
     EP --> RTR3["trek-api-dawarich: ClientIP, GET, two paths"]
     RTR3 -->|"trek-frontend"| TK
+    GT["gatus"] -->|"api-gatus"| EP
+    EP --> RTR5["apprise-api-gatus: ClientIP, POST, one path"]
+    RTR5 -->|"apprise-frontend"| AP["apprise: sender login"]
 ```
 
 #### Internal API layered controls
@@ -1237,7 +1245,12 @@ flowchart LR
 
 #### Internal API subnet ranges
 
-Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`.
+Consumer networks use `/29` blocks. The first reserved block,
+`172.30.100.32/27`, is full, so new blocks come from `172.30.100.160/27`.
+There, open pull requests claim `172.30.100.160/29`
+([#1712](https://github.com/DevSecNinja/truenas-apps/pull/1712)) and
+`172.30.100.168/29` and `172.30.100.176/29`
+([#1811](https://github.com/DevSecNinja/truenas-apps/pull/1811)).
 In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
 static block base + 6 address, outside the dynamic range.
 
@@ -1255,6 +1268,7 @@ Node client happened to use IPv4.
 | `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` | `api-openclaw` | Allocated |
 | `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
 | `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` | `api-dawarich` | Allocated |
+| `172.30.100.184/29` | `172.30.100.184/30` | `172.30.100.190` | `api-gatus` | Allocated |
 
 #### Internal API observability
 
@@ -1331,6 +1345,7 @@ in CI once the outer-gate check from pull request #1280
 | Consumer | Provider | Router | Allowed | Consumer URL | Purpose |
 | - | - | - | - | - | - |
 | Dawarich | TREK | `trek-api-dawarich` | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446` | Read-only trip import |
+| Gatus | Apprise | `apprise-api-gatus` | `POST` on `/notify/gatus` ([Apprise: Senders](services/apprise.md#senders)) | `http://apprise.internal-api:8446` | Gatus alerts through the Apprise relay (n8n alert provider, sender login) |
 | OpenClaw | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only)) | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
 | OpenClaw | TREK | `trek-api-openclaw` | `POST` on `/oauth/token`, `POST` and `DELETE` on `/mcp` ([OpenClaw: TREK Access](services/openclaw.md#trek-access-read-only)) | `http://trek.internal-api:8446` | Read-only trips and flights (machine client with read scopes, stdio MCP bridge inside OpenClaw) |
 | TREK | AirTrail | `airtrail-api-trek` | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration)) | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key) |
@@ -2593,7 +2608,7 @@ Other container attempting to use monitoring entrypoint:
 
 **Services with monitoring routers:** Every Gatus check through `:8444` (a `gatus.url` on `http://172.30.100.6:8444` or a static endpoint) uses a `-monitor` router on the monitoring entrypoint, scoped to the health path in the router scope table above. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Gatus itself opts out with `gatus.enabled=false`. The sidecar also derives HTTPS checks from router hosts for services without a `gatus.url`; those requests use the normal `https` entrypoint and its middleware chain, not `:8444`. A new check must use a dedicated health path and add a matching `Path(...) && Method(GET)` rule, otherwise `tests/monitoring/routers.bats` fails.
 
-**Alerts are required:** A monitor router alone gives a status-page entry with no notifications. Each monitored container also needs a `gatus.alerts` label, normally `[{"type": "email"}, {"type": "custom"}]`; see [Gatus alerting](services/gatus.md#alerting). The coverage check in `tests/monitoring/routers.bats` enforces this in the `monitoring-router-tests` lefthook pre-commit command and the Tests workflow. Every service with a `traefik.http.routers.*.rule` label in a base Compose file that `dccd.sh` deploys must set either `gatus.enabled=false`, or both a `gatus.url` on `http://172.30.100.6:8444` and a `gatus.alerts` the sidecar can parse: exactly one valid JSON value that is a non-empty array of objects, each with a non-empty string `type`. Malformed JSON such as `[{type: email}]` counts as missing, because the sidecar silently drops any label it cannot parse. Server overrides (`compose.<server>.yaml`) are not checked, because the NAS Gatus sidecar only reads containers deployed from the base files. `COVERAGE_ALLOWLIST` is empty; any future entry needs a tracking issue, and a second test fails once an allowlisted entry no longer needs the exemption.
+**Alerts are required:** A monitor router alone gives a status-page entry with no notifications. Each monitored container also needs a `gatus.alerts` label, normally `[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]`, where `n8n` is the Apprise relay; see [Gatus alerting](services/gatus.md#alerting). The coverage check in `tests/monitoring/routers.bats` enforces this in the `monitoring-router-tests` lefthook pre-commit command and the Tests workflow. Every service with a `traefik.http.routers.*.rule` label in a base Compose file that `dccd.sh` deploys must set either `gatus.enabled=false`, or both a `gatus.url` on `http://172.30.100.6:8444` and a `gatus.alerts` the sidecar can parse: exactly one valid JSON value that is a non-empty array of objects, each with a non-empty string `type`. Malformed JSON such as `[{type: email}]` counts as missing, because the sidecar silently drops any label it cannot parse. Server overrides (`compose.<server>.yaml`) are not checked, because the NAS Gatus sidecar only reads containers deployed from the base files. `COVERAGE_ALLOWLIST` is empty; any future entry needs a tracking issue, and a second test fails once an allowlisted entry no longer needs the exemption.
 
 **Static endpoints with internal-only hostnames:** Endpoints in `services/gatus/config/config.yaml` that probe a real hostname, for TLS SNI or the certificate-expiry condition, cannot use the IP-plus-`Host` pattern. Docker's embedded DNS in the Gatus container forwards to the UniFi gateway, and names that exist only in Unbound fail with `no such host`. Set a per-endpoint `client.dns-resolver: "udp://${IP_SVLNAS}:53"` to query the NAS DNS server instead, as `traefik-ext - HTTP` and `adguard-ext - HTTP` do. Don't add a container-wide `dns:` override: alert delivery would then depend on AdGuard.
 
@@ -2658,7 +2673,7 @@ svlazext ships no journal while the VM is offline. Alloy shipped it to Grafana C
 | - | - | - | - |
 | `monitoring` | 8444 | `gatus-frontend` (`172.30.100.0/29`) | Gatus auth-free health checks |
 | `metrics` | 8082 | `vmagent-frontend` (`172.30.100.144/29`) | Prometheus scrape of Traefik by vmagent on svlnas |
-| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`) | [Internal API gateway](#internal-api-gateway) |
+| `internal-api` | 8446 | `api-<consumer>` networks ([Internal API subnet ranges](#internal-api-subnet-ranges)) | [Internal API gateway](#internal-api-gateway) |
 
 **Configuration locations (keep in sync when changing the subnet):**
 
@@ -2684,6 +2699,9 @@ svlazext ships no journal while the VM is offline. Alloy shipped it to Grafana C
 | `services/_bootstrap/compose.yaml` | `api-dawarich` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-dawarich` `ipv4_address` (`172.30.100.62`) |
 | `services/trek/compose.yaml` | `trek-api-dawarich` router `ClientIP` matcher |
+| `services/_bootstrap/compose.yaml` | `api-gatus` network `ipam.config[0].subnet` and `ip_range` |
+| `services/traefik/compose.yaml` | Traefik `api-gatus` `ipv4_address` (`172.30.100.190`) |
+| `services/apprise/compose.yaml` | `apprise-api-gatus` router `ClientIP` matcher |
 
 ### Permissions-Policy
 
@@ -2816,7 +2834,7 @@ The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
 `chain-no-auth-pocket-id`, `chain-auth-frigate`, `chain-auth-esphome`, `chain-auth-memos`,
-`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-auth-airtrail`, `chain-internal-api-airtrail`, `chain-internal-api-dawarich`, `chain-internal-api-immich`, `chain-internal-api-karakeep` and `chain-internal-api-trek`. A rejected path gets its 400
+`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-auth-airtrail`, `chain-internal-api-airtrail`, `chain-internal-api-apprise`, `chain-internal-api-dawarich`, `chain-internal-api-immich`, `chain-internal-api-karakeep` and `chain-internal-api-trek`. A rejected path gets its 400
 before rate limiting, headers or Forward Auth run. Every shared chain also runs
 `middlewares-strip-identity-headers` before Forward Auth (see
 [Trusted-Proxy Identity](#trusted-proxy-identity-openclaw)).

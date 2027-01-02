@@ -82,6 +82,8 @@ services:
       - gatus-backend
       # vmagent scrapes /metrics on :8080 here (services/vmagent).
       - gatus-metrics
+      # Internal; relay alerts via http://apprise.internal-api:8446.
+      - api-gatus
     mem_limit: ${MEM_LIMIT:-500m}
     pids_limit: 100
     security_opt:
@@ -368,3 +370,9 @@ networks:
     enable_ipv6: false
     driver: bridge
     internal: true
+  # Created by _bootstrap (internal, fixed subnet for Traefik's allowlist):
+  # Gatus's relay alerts reach Apprise only through the internal-api
+  # entrypoint.
+  api-gatus:
+    name: api-gatus
+    external: true

@@ -219,6 +219,17 @@ http:
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit-loose"
           - "middlewares-immich-secure-headers"
+    # Internal API gateway chain for Apprise as a provider. Apprise
+    # authenticates every request with the sender's own locked login and
+    # ignores Host, so no Host rewrite is needed. The fixed /notify/<sender>
+    # paths take the strict encoded-characters default, and identity headers
+    # are stripped like in every shared chain.
+    chain-internal-api-apprise:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
     chain-auth:
       chain:
         middlewares:

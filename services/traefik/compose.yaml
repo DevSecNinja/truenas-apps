@@ -122,6 +122,11 @@ services:
         ipv4_address: 172.30.100.62
         aliases:
           - trek.internal-api
+      # Internal API gateway for Gatus's alerts to the Apprise relay (POST only).
+      api-gatus:
+        ipv4_address: 172.30.100.190
+        aliases:
+          - apprise.internal-api
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
@@ -200,7 +205,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444/ping"
       - "gatus.headers.Host=traefik.${DOMAINNAME}"
       - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 1000\"]"
-      - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
+      - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}, {\"type\": \"n8n\"}]"
       ## SVLNAS redirect to TrueNAS portal (80/443 → 8443)
       - "traefik.http.routers.svlnas-rtr.rule=Host(`svlnas.${DOMAINNAME}`)"
       - "traefik.http.routers.svlnas-rtr.entrypoints=https"
@@ -327,6 +332,9 @@ networks:
     external: true
   api-dawarich:
     name: api-dawarich
+    external: true
+  api-gatus:
+    name: api-gatus
     external: true
   # Internal network (no internet route); Immich deviates from the
   # <app>-frontend naming because Docker cannot flip an existing network to

@@ -829,7 +829,7 @@ secret's SOPS encryption statically in CI, and expects four routers.
 
 - **Gatus**: `http://172.30.100.6:8444/api/ping` with `Host: airtrail.${DOMAINNAME}`;
     conditions `[STATUS] == 200`, `[BODY] == pong`, `[RESPONSE_TIME] < 1000`;
-    email and custom alerts.
+    email, Home Assistant webhook and Apprise relay alerts.
 - **vmagent**: job `postgres_airtrail` (`instance=airtrail-db`) scrapes
     `airtrail-db-exporter:9187` over `airtrail-backend` (see
     [vmagent](vmagent.md)); the job and labels are unchanged from Alloy. The
