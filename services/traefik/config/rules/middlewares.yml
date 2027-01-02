@@ -20,8 +20,8 @@ http:
     # Restricts the internal-api entrypoint (:8446) to the union of the
     # Internal API gateway consumer subnets (api-<consumer> networks in
     # services/_bootstrap/compose.yaml, allocated from 172.30.100.32/27; the
-    # /27 is full, so further consumers take /29s from the reserved
-    # 172.30.100.64/26 block, which the Signal notification consumers use).
+    # /27 is full, so the Signal notification consumers take the reserved
+    # 172.30.100.200/29, .208/29 and .216/29 blocks).
     # Applied at the entrypoint level in traefik.yml. This is the single
     # list of consumers; each router still pins its own consumer with
     # ClientIP. Add a consumer's /29 here when adding its network.

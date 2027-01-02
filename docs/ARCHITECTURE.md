@@ -927,8 +927,8 @@ whole purpose of the provider. Signal has no app-level authentication, so the
 #### Internal API subnet ranges
 
 Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`
-(full) and, for Signal notification consumers, from the reserved
-`172.30.100.64/26`.
+(full) and, for Signal notification consumers, from three reserved `/29`
+blocks, `172.30.100.200/29` to `172.30.100.216/29`.
 In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
 static block base + 6 address, outside the dynamic range.
 
@@ -940,17 +940,18 @@ reaches Traefik from an `fdd0::` address, the IPv4 `ClientIP` matcher does not
 match, and every call returns `404`. Dawarich's Ruby client does this; TREK's
 Node client happened to use IPv4.
 
-| Block              | Dynamic `ip_range` | Traefik address | Network           | Status    |
-| ------------------ | ------------------ | --------------- | ----------------- | --------- |
-| `172.30.100.32/29` | `172.30.100.32/30` | `172.30.100.38` | `api-trek`        | Allocated |
-| `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` | `api-openclaw`    | Allocated |
-| `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
-| `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` | `api-dawarich`    | Allocated |
-| `172.30.100.64/26` | Per `/29`          | Block base + 6  | Signal consumers  | Reserved  |
+| Block                                     | Dynamic `ip_range` | Traefik address | Network           | Status    |
+| ----------------------------------------- | ------------------ | --------------- | ----------------- | --------- |
+| `172.30.100.32/29`                        | `172.30.100.32/30` | `172.30.100.38` | `api-trek`        | Allocated |
+| `172.30.100.40/29`                        | `172.30.100.40/30` | `172.30.100.46` | `api-openclaw`    | Allocated |
+| `172.30.100.48/29`                        | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
+| `172.30.100.56/29`                        | `172.30.100.56/30` | `172.30.100.62` | `api-dawarich`    | Allocated |
+| `172.30.100.200/29`, `.208/29`, `.216/29` | Per `/29`          | Block base + 6  | Signal consumers  | Reserved  |
 
-`172.30.100.32/27` is full. The `172.30.100.64/26` block is reserved for
-Signal notification consumers and holds eight `/29` blocks (`.64`, `.72`, `.80`,
-`.88`, `.96`, `.104`, `.112`, `.120`). No consumer network exists in it yet.
+`172.30.100.32/27` is full. Three `/29` blocks, `172.30.100.200/29`,
+`.208/29` and `.216/29`, are reserved for Signal notification consumers; no
+other block in `172.30.100.0/24` is free (#1948). No consumer network exists in
+them yet.
 See [Messaging Channels](#messaging-channels).
 
 #### Internal API observability
@@ -2275,11 +2276,11 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 
 **Subnets and entrypoints in use:**
 
-| Entrypoint     | Port | Source range allowed                                                        | Purpose                                       |
-| -------------- | ---- | --------------------------------------------------------------------------- | --------------------------------------------- |
-| `monitoring`   | 8444 | `gatus-frontend` (`172.30.100.0/29`)                                        | Gatus auth-free health checks                 |
-| `metrics`      | 8082 | `alloy-frontend` (`172.30.100.8/29`)                                        | Alloy Prometheus scrape of Traefik            |
-| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`; `172.30.100.64/26` reserved) | [Internal API gateway](#internal-api-gateway) |
+| Entrypoint     | Port | Source range allowed                                                                      | Purpose                                       |
+| -------------- | ---- | ----------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `monitoring`   | 8444 | `gatus-frontend` (`172.30.100.0/29`)                                                      | Gatus auth-free health checks                 |
+| `metrics`      | 8082 | `alloy-frontend` (`172.30.100.8/29`)                                                      | Alloy Prometheus scrape of Traefik            |
+| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`; `172.30.100.200/29` to `.216/29` reserved) | [Internal API gateway](#internal-api-gateway) |
 
 **Configuration locations (keep in sync when changing the subnet):**
 

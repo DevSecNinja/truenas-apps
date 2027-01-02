@@ -1410,10 +1410,10 @@ or DNS changes are involved. See
 
 ### Internal API Gateway Reserved Block (Signal Consumers)
 
-`172.30.100.64/26` is reserved for the consumer networks of Signal notification
-senders. It holds eight `/29` blocks (`.64`, `.72`, `.80`, `.88`, `.96`, `.104`,
-`.112`, `.120`), each following the standard layout: dynamic range on the first
-`/30`, Traefik at block base + 6 with alias `signal.internal-api`. The earlier
+Three `/29` blocks, `172.30.100.200/29`, `.208/29` and `.216/29`, are reserved
+for the consumer networks of Signal notification senders, each following the
+standard layout: dynamic range on the first `/30`, Traefik at block base + 6
+with alias `signal.internal-api`. The earlier
 `172.30.100.32/27` block is full. Nothing is allocated yet; each consumer pull
 request adds its own network to `_bootstrap`, Traefik and
 `internal-api-ipallowlist`. No dataset, UID, GID, secret or DNS change is

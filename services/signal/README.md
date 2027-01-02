@@ -125,7 +125,7 @@ including the unauthenticated monitoring one
 ## Gateway Contract
 
 - **Network:** one `internal: true` `api-<consumer>` bridge per consumer, with
-    its own `/29` from the reserved `172.30.100.64/26` block ([Subnets](#subnets)).
+    its own reserved `/29` from `172.30.100.200/29` to `.216/29` ([Subnets](#subnets)).
 - **Entrypoint:** `internal-api` on `:8446`, not published;
     `internal-api-ipallowlist@file` admits the union of the consumer subnets.
 - **Router:** ``Host(`signal.internal-api`)``, ``ClientIP(`<consumer /29>`)``,
@@ -147,20 +147,15 @@ A header secret on top of the pins is a **provisional "no"**; the owner decides
 
 ### Subnets
 
-Eight `/29` blocks are reserved in `172.30.100.64/26`. The earlier
-`172.30.100.32/27` consumer block is full (see the
-[subnet table](../ARCHITECTURE.md#internal-api-subnet-ranges)).
+Three `/29` blocks are reserved. The earlier `172.30.100.32/27` consumer block
+is full, and `172.30.100.0/24` has no other free block (see the
+[subnet table](../ARCHITECTURE.md#internal-api-subnet-ranges) and #1948).
 
 | Block               | Traefik address (base + 6) | Status                  |
 | ------------------- | -------------------------- | ----------------------- |
-| `172.30.100.64/29`  | `172.30.100.70`            | Reserved, not allocated |
-| `172.30.100.72/29`  | `172.30.100.78`            | Reserved, not allocated |
-| `172.30.100.80/29`  | `172.30.100.86`            | Reserved, not allocated |
-| `172.30.100.88/29`  | `172.30.100.94`            | Reserved, not allocated |
-| `172.30.100.96/29`  | `172.30.100.102`           | Reserved, not allocated |
-| `172.30.100.104/29` | `172.30.100.110`           | Reserved, not allocated |
-| `172.30.100.112/29` | `172.30.100.118`           | Reserved, not allocated |
-| `172.30.100.120/29` | `172.30.100.126`           | Reserved, not allocated |
+| `172.30.100.200/29` | `172.30.100.206`           | Reserved, not allocated |
+| `172.30.100.208/29` | `172.30.100.214`           | Reserved, not allocated |
+| `172.30.100.216/29` | `172.30.100.222`           | Reserved, not allocated |
 
 ### Adding a Consumer
 
@@ -394,7 +389,7 @@ All of these are provisional, owner to confirm.
 | Request size           | 64 KiB body limit                         |
 | Rate limit             | Strict (average 10, burst 20)             |
 | Receiving              | Unused by notification consumers          |
-| Consumer subnets       | One `/29` each from `172.30.100.64/26`    |
+| Consumer subnets       | One of three reserved `/29` blocks        |
 | Backup                 | No sidecar; vm-pool 3-layer only          |
 | Image exception expiry | `2027-01-05`                              |
 
